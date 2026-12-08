@@ -1,0 +1,15 @@
+# Wrangler / Cloudflare 本地开发状态（sqlite、缓存、账号信息）
+.wrangler/
+worker/**/.wrangler/
+
+# Trae IDE HTML 分享包（构建产物，不入库）
+.trae-html-share-packages/
+
+# 会话临时上传物（截图、抓包文本）
+.uploads/
+
+# Node / 系统杂项
+node_modules/
+.DS_Store
+Thumbs.db
+*.log
