@@ -29,7 +29,7 @@
 |---|---|---|---|
 | 11 | KV 写入 | Cloudflare Dashboard → Workers & Pages → KV → 命名空间 → Metrics（24h） | P1 后 ≤ 200/天；P2 迁移完成后 ≈ 0 |
 | 12 | D1 行写入 | Dashboard → D1 → nas-history → Metrics（24h） | P1/P2 后 ≤ 600 行/天 |
-| 13 | `/api/health` | `curl /api/health`（带令牌） | `ok:true`，含 `lastIngest.ts` 与 `samplesLatestTs` |
+| 13 | `/api/health` | `curl https://<预览域>/api/health` | `ok:true`；`ingest.source` 为 `d1`（未迁移时为 `kv`）、`registry.source:"d1"`；`warnings` 为空 |
 | 14 | 历史连续性 | 监控页 30d 曲线 | 无断层；最新点距今 ≤ 采样周期 × 2（P1 后 60 分钟） |
 | 15 | 移动端 | DevTools 360 / 375 / 390 / 414 宽 | 无横向溢出、无遮挡；底部导航/顶栏可用；iframe 高度贴合视口 |
 | 16 | 路由（P3 后） | 访问 `#/links` `#/monitor` `#/weather` `#/notifications` `#/home`，刷新、后退 | 刷新保留当前路由；后退/前进正常；无效 hash 回落首页 |

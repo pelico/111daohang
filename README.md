@@ -19,12 +19,12 @@ flowchart LR
   B[浏览器 Portal<br/>index.html + script.js] -->|同源 /api/nas/*<br/>/api/dingtalk| P[Cloudflare Pages<br/>静态站 + Functions]
   B -->|iframe| C[yychat-chat<br/>公共 EMQX MQTT]
   B -->|iframe| T[tmjlchat.html<br/>精灵语音 / 家庭传声筒]
-  P -->|查历史 / 读写| D[(D1: samples · devices)]
-  P -->|设备表 · 实时快照| K[(KV)]
+  P -->|查历史 / 读写| D[(D1: samples · devices<br/>P2: device_registry · device_live · ingest_runs · settings)]
+  P -->|P2 前回退 / 迁移期旁路| K[(KV)]
   P -->|Webhook| DING[钉钉机器人]
-  W[Worker ingest<br/>cron */10] -->|HTTP 调 /api/nas/probe| P
-  W -->|写采样| D
-  W -->|写状态| K
+  W[Worker ingest<br/>cron */30 + 每日 03:00 清理] -->|HTTP 调 /api/nas/probe| P
+  W -->|写采样 / 状态| D
+  W -.->|P2 双写窗口（KV_DUAL_WRITE）/ 回退| K
   B -->|HTTPS| EXT[外部自建 API<br/>通知 jy-api · 监控 up-api<br/>天气 tq-api · tm-api · metrics 源]
 ```
 
@@ -32,15 +32,14 @@ flowchart LR
 
 | 模块 | 位置 | 说明 |
 |---|---|---|
-| 主面板 | `index.html` `script.js` `style.css` `_headers` | 6 个标签页；`script.js` 单闭包 995 行，含工具函数、轮询、图表、设置弹窗 |
-| NAS 同源接口 | `functions/api/nas/*.js` `functions/_lib/parse.js` | `index` `probe` `realtime` `history` `register` `unregister`；`probe` 只读、不写库 |
-| 采集 Worker | `worker/ingest/src/index.js` `wrangler.toml` | 每 10 分钟经 Pages `probe` 取数，BigInt 差分算速率，写 D1 + KV，带节流与 30 天清理 |
+| 主面板 | `index.html` `script.js` `style.css` `_headers` | 6 个标签页；`script.js` 单闭包，含工具函数、轮询、图表、设置弹窗（接口令牌注入） |
+| NAS 同源接口 | `functions/api/nas/*.js` `functions/_lib/{parse,auth,validate,http,store}.js` | `index` `probe` `realtime` `history` `register` `unregister`；`probe` 只读、不写库；P2 起读 D1 优先、回退 KV，`index`/`realtime` 边缘缓存 20s |
+| 管理与健康检查 | `functions/api/health.js` `functions/api/admin/backfill.js` | `GET /api/health` 公开聚合健康；`POST /api/admin/backfill` 一次性 KV→D1 回填（需 `SITE_API_TOKEN`） |
+| 采集 Worker | `worker/ingest/src/index.js` `wrangler.toml` | 每 30 分钟经 Pages `probe` 取数，BigInt 差分算速率；写 D1（samples/devices + P2 表）并保留 KV 双写窗口；每日 03:00 Cron 清理与 `ingest_runs` 裁剪；可选 `ALERT_WEBHOOK` 失败告警（1 小时防抖） |
 | 钉钉代理 | `functions/api/dingtalk.js` | 四层去重后转发钉钉 webhook（`DINGTALK_WEBHOOK`） |
 | 聊天室 | `yychat-chat/index.html` `sw.js` | 公共 MQTT 通道、画板、表情、Web Notification；调用同源 `/api/dingtalk` |
 | 精灵语音 / 传声筒 | `tmjlchat.html` | 调 `https://tm-api.111312.xyz`（后端不在本仓库） |
 | 外部服务 | — | `jy-api` 通知、`up-api` 监控聚合、`tq-api` 天气、`tm-api` 传声筒、各 metrics 源 |
-
-> 历史遗留：`yychat-chat/functions/api/dingtalk.js` 是根 `functions/` 的重复副本，**Pages 只识别根目录 `functions/`**，该副本计划在 P0 删除。
 
 ---
 
@@ -59,34 +58,62 @@ flowchart LR
 ### Pages（主站与接口）
 
 - 构建命令：留空；输出目录：`/`（仓库根目录）。
-- 绑定：D1 `DB`、KV `KV`（P2 后 KV 将移除）。
-- 环境变量（在 Pages → 项目 → Settings → Environment variables 配置）：
+- 绑定：D1 `DB`、KV `KV`（P2 观察期结束后移除 KV）。
+- 环境变量（在 Pages → 项目 → Settings → Environment variables 配置，Production 与 Preview 都配）：
 
-| 变量 | 现状 | 说明 |
+| 变量 | 用途 | 说明 |
 |---|---|---|
-| `DINGTALK_WEBHOOK` | 已使用 | 钉钉机器人 webhook 地址 |
-| `SITE_API_TOKEN` | 规划（P0） | 接口访问令牌，仅经环境变量注入 |
-| `ALLOWED_METRICS_HOSTS` | 规划（P0） | 允许登记的 metrics 主机白名单（逗号分隔） |
+| `DINGTALK_WEBHOOK` | 钉钉机器人 webhook | 已使用 |
+| `SITE_API_TOKEN` | 浏览器端接口令牌 | 配置后 `/api/nas/*`、`/api/dingtalk`、`/api/admin/backfill` 需 `Authorization: Bearer`；未配置保持开放（兼容模式）。前端「设置 → 接口访问令牌」填写同一值 |
+| `INGEST_TOKEN` | Worker → `/api/nas/probe` 机器令牌 | Pages 环境变量与 Worker secret 配同值；`probe` 接受 `X-Ingest-Token` |
+| `ALLOWED_METRICS_HOSTS` | 登记主机白名单 | 逗号分隔，支持 `*.example.com`；留空=允许任意 https 公网主机（仍拦截内网/环回/元数据） |
+| `MAX_DEVICES` | 设备上限 | 默认 10 |
+| `ALLOWED_ORIGINS` | CORS 白名单 | 仅对列出的 Origin 回 `Access-Control-Allow-Origin`；同源调用无需配置 |
+| `KV_DUAL_WRITE` | P2 双写窗口开关 | 默认开启；观察期后置 `0` 关闭 Pages/Worker 的 KV 旁路写入（KV 写入归零） |
 
 ### Worker（`worker/ingest`）
 
 - 部署：`cd worker/ingest && wrangler deploy`
-- 绑定：D1 `DB`、KV `KV`；变量：`METRICS_URL`（默认/保底源）、`PROBE_URL`
-- 定时：`crons = ["*/10 * * * *"]`（P1 调整为 `*/30`）
-- 健康检查：`GET <worker>/health`（最近一轮采集状态）
+- 绑定：D1 `DB`、KV `KV`；变量：`METRICS_URL`（默认/保底源）、`PROBE_URL`、`KV_DUAL_WRITE`（可选，`0` 关闭 KV 旁路）
+- Secret：`INGEST_TOKEN`（与 Pages 同值）、`ALERT_WEBHOOK`（可选，连续失败告警 webhook，1 小时防抖）
+- 定时：`crons = ["*/30 * * * *", "0 3 * * *"]`（30 分钟采样 + UTC 03:00 每日清理/裁剪）
+- 健康检查：`GET <worker>/health`（最近一轮采集状态，D1 `ingest_runs` 优先回退 KV）
+
+### P2 上线步骤（KV → D1）
+
+```bash
+# 1. 备份 D1
+wrangler d1 export nas-history --remote --output backups/nas-history-$(date +%Y%m%d-%H%M).sql
+# 2. 应用 P2 迁移（新增 device_registry / device_live / ingest_runs / settings）
+npm run db:migrate
+# 3. 部署 Worker（新 cron 与 D1 写入）
+cd worker/ingest && wrangler deploy
+# 4. 部署 Pages（提交 main 自动部署）
+# 5. 校验回填（只读 KV，幂等，可重复执行）
+curl -X POST https://111daohang.pages.dev/api/admin/backfill -H "Authorization: Bearer $SITE_API_TOKEN"
+# 6. 健康检查
+curl https://111daohang.pages.dev/api/health
+```
+
+> 未执行迁移前，所有代码自动回退 KV，线上行为不变；观察 ≥7 天一致后置 `KV_DUAL_WRITE=0`。
 
 ### 本地开发
 
 ```bash
+# 测试与静态检查
+npm test          # node --test（parse / security / store）
+npm run lint      # 语法、密钥文件、宽 CORS、JSON 校验
+
 # 主站 + Functions（需要 Pages 项目绑定的 D1/KV，本地用 --d1/--kv 指定或先创建本地库）
-wrangler pages dev . --d1=DB --kv=KV
+npm run dev       # wrangler pages dev . --d1=DB --kv=KV
+
+# 本地应用迁移
+wrangler d1 migrations apply nas-history --local
 
 # 手动触发 Worker 定时逻辑
 cd worker/ingest && wrangler dev --test-scheduled
 curl "http://localhost:8787/cdn-cgi/handler/scheduled"
 ```
-
-> `package.json`、`migrations/`、`.dev.vars.example` 随 P0 补齐，见路线图。
 
 ---
 
@@ -106,12 +133,12 @@ curl "http://localhost:8787/cdn-cgi/handler/scheduled"
 
 ## 已知风险（待路线图处理）
 
-- `POST /api/nas/register|unregister`、`GET /api/nas/probe` 无鉴权，`register` 可登记任意 URL（SSRF 面）→ **P0**
-- `POST /api/dingtalk` 无鉴权、`CORS: *`，可被任意调用刷钉钉 → **P0**
+- `SITE_API_TOKEN` 为客户端可见令牌，不是强安全边界（仅防误调）；强边界需接入 Cloudflare Access → **P5/可选**
+- P2 尚未上线：需按「P2 上线步骤」执行迁移 + 回填 + 健康检查，观察 7 天后关闭 `KV_DUAL_WRITE`
 - `tmjlchat.html` 密码存 `localStorage`、`/clear` 无鉴权、`/history` 明文轮询 → **P5**（需连同 `tm-api` 后端）
 - 聊天室基于公共 MQTT broker、主题可猜、无鉴权 → **P5**
-- D1 建表 SQL 不在仓库、wrangler.toml 硬编码 D1/KV id → **P0/P2**
-- 重复代码：`parse.js` 两份、`dingtalk.js` 两份（已有行为差异）→ **P0/P4**
+- 重复代码：`parse.js` 两份、Worker 内联单文件 → **P4**（`shared/` 合并）
+- 静态资源仍用手工 `?v=` 版本号（`_headers` 对 `/style.css*`、`/script.js*`、`/yychat-chat/*`、`/tmjlchat.html*` 设为 immutable）→ **P6-5** 或每次发布递增
 
 ---
 
@@ -119,9 +146,9 @@ curl "http://localhost:8787/cdn-cgi/handler/scheduled"
 
 | 阶段 | 主题 | 线上行为变化 | 风险 | 状态 |
 |---|---|---|---|---|
-| P0 | 安全止血 + 工程基线 | 仅接口鉴权（前端同批发布） | 低 | 待开始 |
-| P1 | 写入配额优化（不动 schema） | 无（仅采集频率与写入节流） | 低 | 待开始 |
-| P2 | KV → D1 单一事实源 | 无（设备增删更及时） | 中 | 待开始 |
+| P0 | 安全止血 + 工程基线 | 仅接口鉴权（前端同批发布） | 低 | 已完成 |
+| P1 | 写入配额优化（不动 schema） | 无（仅采集频率与写入节流） | 低 | 已完成 |
+| P2 | KV → D1 单一事实源 | 无（设备增删更及时） | 中 | 代码完成，待上线校准 |
 | P3 | 前端外壳：路由 / 侧栏 / 工作台 / 移动端 | 有（布局升级） | 中 | 待开始 |
 | P4 | 插件化与代码拆分（manifest / shared / 路由语义化） | 无 | 低 | 待开始 |
 | P5 | 功能域合并与安全深化（消息中心、聊天鉴权、设置中心） | 有 | 中高 | 待开始 |

@@ -56,19 +56,19 @@
 **目标**：不改变运行时行为，堵住未鉴权接口与 SSRF 面，建立文档、建表基线与回归基线。
 
 ### 任务
-- [ ] **P0-1 统一钉钉代理**：删除 `yychat-chat/functions/api/dingtalk.js`（Pages 不识别的重复副本，且与根版本有行为差异：副本 body 带 `title`）；以 `functions/api/dingtalk.js` 为准并注明行为（钉钉 `text` 类型不展示 title）。
-- [ ] **P0-2 接口鉴权**：
+- [x] **P0-1 统一钉钉代理**：删除 `yychat-chat/functions/api/dingtalk.js`（Pages 不识别的重复副本，且与根版本有行为差异：副本 body 带 `title`）；以 `functions/api/dingtalk.js` 为准并注明行为（钉钉 `text` 类型不展示 title）。
+- [x] **P0-2 接口鉴权**：
   - 首选：**Cloudflare Access**（Zero Trust 免费档 ≤50 用户，需自有域名接入 Pages）保护整站，或至少保护 `/api/nas/register|unregister|probe` 与 `/api/dingtalk`；
   - 备选（未接 Access 时）：`SITE_API_TOKEN`（Pages 加密环境变量）校验 `Authorization: Bearer`，前端在设置页输入后存本地并统一由请求封装注入；**明确记录**：客户端可见 token 不是强安全边界，仅用于防误调 + 配合限流；
   - Worker → Pages 内部调用 `/api/nas/probe` 增加 `X-Ingest-Token`（Worker secret），不再裸调。
-- [ ] **P0-3 SSRF 与输入校验**：
+- [x] **P0-3 SSRF 与输入校验**：
   - `register`：仅 `https`；host 必须在 `ALLOWED_METRICS_HOSTS` 白名单（先在环境变量里登记现有设备）；拒绝私网/回环/元数据地址；设备数上限（如 10 台）；统一错误文案，不回显内部细节；
   - `probe`：只抓已登记且启用设备；超时、响应体上限、仅 `text/plain` 解析。
-- [ ] **P0-4 CORS 收紧**：`functions/api/dingtalk.js` 的 `Access-Control-Allow-Origin: *` 改为自有域（Pages 域 + 自定义域）；同源调用无需 CORS。
+- [x] **P0-4 CORS 收紧**：`functions/api/dingtalk.js` 的 `Access-Control-Allow-Origin: *` 改为自有域（Pages 域 + 自定义域）；同源调用无需 CORS。
 - [x] **P0-5 文档**：`README.md`、`docs/ROADMAP.md`（本次提交）。
-- [ ] **P0-6 建表基线**：`migrations/0001_init.sql` 记录**当前线上 schema**（执行前先只读核对：`wrangler d1 execute <DB> --remote --command "SELECT sql FROM sqlite_master WHERE type IN ('table','index')"`），并补 `.dev.vars.example`、`.env.example`、`package.json`（scripts：`dev` / `deploy` / `test` / `lint`）。
-- [ ] **P0-7 回归基线**：`tests/parse.test.js` 用真实 node_exporter 文本固化为 `functions/_lib/parse.js` 的行为（科学计数法、docker/veth 网卡、rootfs 选择、毫摄氏度），作为 P1/P4 的安全网。
-- [ ] **P0-8 冒烟清单固化**：把附录 A 落成 `docs/SMOKE.md`（或 CI 手工 checklist）。
+- [x] **P0-6 建表基线**：`migrations/0001_init.sql` 记录**当前线上 schema**（执行前先只读核对：`wrangler d1 execute <DB> --remote --command "SELECT sql FROM sqlite_master WHERE type IN ('table','index')"`），并补 `.dev.vars.example`、`.env.example`、`package.json`（scripts：`dev` / `deploy` / `test` / `lint`）。
+- [x] **P0-7 回归基线**：`tests/parse.test.js` 用真实 node_exporter 文本固化为 `functions/_lib/parse.js` 的行为（科学计数法、docker/veth 网卡、rootfs 选择、毫摄氏度），作为 P1/P4 的安全网。
+- [x] **P0-8 冒烟清单固化**：把附录 A 落成 `docs/SMOKE.md`（或 CI 手工 checklist）。
 
 ### 验收标准
 - 未携带凭据调用 `register` / `unregister` / `probe` / `dingtalk` 返回 401/403；携带正确凭据行为与现状一致。
@@ -99,12 +99,12 @@
 | 二级索引额外行 | D1 | +144~288 | +48~96（见 P1-4） |
 
 ### 任务
-- [ ] **P1-1 降频**：`worker/ingest/wrangler.toml` `crons` 由 `*/10 * * * *` 改为 `*/30 * * * *`；同步复核 `SNAPSHOT_THROTTLE`（原 `4 * 600`）与 `STATE_WRITE_INTERVAL`（原 600），保证后台兜底快照新鲜度 ≤ 采样间隔（建议快照随每轮更新），并在 README 记录新节奏。
-- [ ] **P1-2 `devices` 条件 upsert**：仅当 `url`/`hostname` 变化或 `last_seen` 超过 24h 才更新（`ON CONFLICT ... DO UPDATE ... WHERE` 或先读后写），稳定态 ≤1 行/设备/天。
-- [ ] **P1-3 `samples` 去 REPLACE**：`INSERT OR REPLACE` → `INSERT ... ON CONFLICT(device_id, ts) DO NOTHING`，避免冲突时删+插双计。
-- [ ] **P1-4 清理与索引**：清理改为按 `device_id + ts` 走主键范围删除（`DELETE ... WHERE device_id=? AND ts<?`）替代按 `ts` 全局删；用 D1 Metrics 实测 `rows_written` 判断 `idx_samples_ts` 是否保留（索引变更属 DDL，放 P2 迁移窗口执行）。
-- [ ] **P1-5 合并提交**：`samples` + `devices` + `device state` 写入合并 `env.DB.batch([...])`（只降延迟/请求，不减行数，注意 batch 语义）。
-- [ ] **P1-6 前端零改动**：接口与字段完全不变。
+- [x] **P1-1 降频**：`worker/ingest/wrangler.toml` `crons` 由 `*/10 * * * *` 改为 `*/30 * * * *`；同步复核 `SNAPSHOT_THROTTLE`（原 `4 * 600`）与 `STATE_WRITE_INTERVAL`（原 600），保证后台兜底快照新鲜度 ≤ 采样间隔（建议快照随每轮更新），并在 README 记录新节奏。
+- [x] **P1-2 `devices` 条件 upsert**：仅当 `url`/`hostname` 变化或 `last_seen` 超过 24h 才更新（`ON CONFLICT ... DO UPDATE ... WHERE` 或先读后写），稳定态 ≤1 行/设备/天。
+- [x] **P1-3 `samples` 去 REPLACE**：`INSERT OR REPLACE` → `INSERT ... ON CONFLICT(device_id, ts) DO NOTHING`，避免冲突时删+插双计。
+- [x] **P1-4 清理与索引**：清理改为按 `device_id + ts` 走主键范围删除（`DELETE ... WHERE device_id=? AND ts<?`）替代按 `ts` 全局删；用 D1 Metrics 实测 `rows_written` 判断 `idx_samples_ts` 是否保留（索引变更属 DDL，放 P2 迁移窗口执行）。
+- [x] **P1-5 合并提交**：`samples` + `devices` + `device state` 写入合并 `env.DB.batch([...])`（只降延迟/请求，不减行数，注意 batch 语义）。
+- [x] **P1-6 前端零改动**：接口与字段完全不变。
 
 ### 验收标准（4 台设备、30 分钟采样）
 - KV 写入从 ~580/天 降到 **≤200/天**（实测 Dashboard 连续 48h）。
@@ -123,16 +123,23 @@
 
 **目标**：KV 写入归零，设备表/热状态/健康记录全部归 D1；消除双写与 `cacheTtl` 延迟；删除 KV 依赖。
 
-### 目标 schema（`migrations/0002_*.sql`，新增表，不动存量表）
+### 实现 schema（`migrations/0002_d1_single_source.sql`，仅新增表，不动存量表）
 ```sql
--- 设备热状态：替代 KV dev:state:{id}（prev 计数器基准 + lastSnapshot）
+-- 设备注册表：替代 KV device:list + dev:meta:{id}
+CREATE TABLE IF NOT EXISTS device_registry (
+  device_id TEXT PRIMARY KEY,
+  url TEXT NOT NULL,
+  added INTEGER NOT NULL DEFAULT 0
+);
+-- 设备热状态：替代 KV dev:state:{id}（prev 计数器基准 + lastSnapshot + 清理水位）
 CREATE TABLE IF NOT EXISTS device_live (
   device_id TEXT PRIMARY KEY,
   ts INTEGER NOT NULL,
   boot_time INTEGER,
   prev_json TEXT NOT NULL,
   snapshot_json TEXT,
-  written_at INTEGER NOT NULL
+  written_at INTEGER NOT NULL,
+  cleanup_at INTEGER NOT NULL DEFAULT 0
 );
 -- 采集运行记录：替代 KV ingest:last_status（仅状态变化/心跳时写）
 CREATE TABLE IF NOT EXISTS ingest_runs (
@@ -142,30 +149,42 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
   duration_ms INTEGER,
   results_json TEXT
 );
--- 杂项标记：替代 KV ingest:last_cleanup 等
+CREATE INDEX IF NOT EXISTS idx_ingest_runs_ts ON ingest_runs (ts);
+-- 杂项标记：替代 KV ingest:last_cleanup / alert 防抖
 CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 ```
 - `devices` / `samples` 存量表沿用；`devices.id` 规则统一到 `shared/device-id`，**存量 id 不重算**。
+- 兼容开关：`KV_DUAL_WRITE=0`（Pages 环境变量 + Worker var）关闭全部 KV 旁路写入；`no such table` 时 Worker batch 自动降级为只写 `samples`/`devices`，Pages 读路径自动回退 KV。
+- 回退策略：未执行迁移或迁移后未切读时，线上行为与 P1 完全一致；KV 绑定与旧键保留到观察期结束。
 
 ### 任务
-- [ ] **P2-1 迁移脚本**：读 KV `device:list` / `dev:meta:*` / `dev:state:*` → 写 `devices`、`device_live`；校验行数与抽样内容；只读 KV、不逐 key 删除。
-- [ ] **P2-2 部署顺序（Worker 与 Pages 独立，需要双读窗口）**：
-  1. Worker 改双写：`device_live` 必写，KV `dev:state` 保留；
-  2. Pages Functions 改双读：D1 优先，无记录回退 KV（开关 `USE_KV_FALLBACK`）；
-  3. 观察 ≥7 天：两边数据一致、`/health` 正常、写入统计达标；
-  4. 去掉 KV 写入与回退 → 移除 Pages/Worker 的 KV 绑定 → 删除命名空间（DELETE 键会计入配额，删命名空间不会）。
-- [ ] **P2-3 边缘缓存**：`/api/nas/index`、`/api/nas/realtime` 用 `caches.default` 缓存 15–30s（替代 `cacheTtl`），加 `Cache-Tag`/按需失效或短 TTL 即可。
-- [ ] **P2-4 清理与保留**：30 天保留策略集中到每日 cron（或每 6h 节流标记放 `settings`）；`ingest_runs` 只保留最近 N 条（随清理一起）。
-- [ ] **P2-5 校准**：写入量、读取量在 Dashboard 复核（目标：KV 写 0；D1 行写 ≤600/天；D1 读在 5M/天 的 5% 以内）。
+- [x] **P2-1 迁移脚本**：`POST /api/admin/backfill`（要求已配置 `SITE_API_TOKEN` 且 Bearer 通过）只读 KV `device:list` / `dev:meta:*` / `dev:state:*`（缺 `prev`/`lastSnapshot` 时回退 `dev:prev:*` / `device:last:*`）→ 幂等写 `device_registry`、`devices`、`device_live`；校验行数与差异（`missing_registry` / `missing_live` / `d1_only`）；不删任何 KV 键。
+- [x] **P2-2 双写/双读窗口**：
+  1. Worker 写 D1 `device_registry` / `device_live`（每轮）+ KV 旁路双写（`dev:state` 仍按 `STATE_WRITE_INTERVAL` 节流）；
+  2. Pages Functions 读 D1 优先，无表/无数据回退 KV（`functions/_lib/store.js`）；
+  3. `KV_DUAL_WRITE=0` 关闭 KV 双写；
+  4. 观察 ≥7 天一致后移除 KV 绑定（删命名空间，不逐 key 删除）——**待部署后观察**。
+- [x] **P2-3 边缘缓存**：`/api/nas/index`、`/api/nas/realtime` 经 `edgeCached()`（`caches.default`，仅缓存 200，TTL 20s，鉴权在缓存前），替代 KV `cacheTtl`。
+- [x] **P2-4 清理与保留**：每日清理集中到 `0 3 * * *` Cron（`dailyCleanup`：30 天 `samples` 删除 + `ingest_runs` 裁剪到最近 200 条 + `settings.last_cleanup`）；Worker `*/30` 仍做 30 分钟采样。
+- [ ] **P2-5 校准**：上线后 Dashboard 复核写入量（目标：KV 写 ≈0；D1 行写 ≤600/天；D1 读在 5M/天 的 5% 以内）。
+
+### 部署顺序（上线必读）
+1. 导出备份：`npm run db:export` 或 `wrangler d1 export nas-history --remote --output backups/nas-history-<时间>.sql`
+2. 应用迁移：`npm run db:migrate`（`wrangler d1 migrations apply nas-history --remote`）
+3. 部署 Worker（`cd worker/ingest && wrangler deploy`，crons 变为 `*/30` + `0 3`）；如需告警，配置 Worker secret `ALERT_WEBHOOK`
+4. 部署 Pages（提交 main 自动部署，或 `npm run deploy`）；配置 Pages 环境变量 `SITE_API_TOKEN` / `INGEST_TOKEN` / `ALLOWED_METRICS_HOSTS` / `MAX_DEVICES` / `ALLOWED_ORIGINS`
+5. 回填校验：`curl -X POST https://111daohang.pages.dev/api/admin/backfill -H "Authorization: Bearer <SITE_API_TOKEN>"` → 期望 `ok:true`、`missing_registry:[]`、`missing_live:[]`
+6. 健康检查：`curl https://111daohang.pages.dev/api/health` → `ok:true`，`ingest.source:"d1"`、`registry.source:"d1"`
+7. 观察 ≥7 天一致后，将 Pages / Worker 的 `KV_DUAL_WRITE` 置 `0`（KV 写入归零），再评估移除 KV 绑定
 
 ### 验收标准
-- Dashboard：KV 写入连续 7 天为 0；D1 行写入稳定 ≤600/天（4 台、30 分钟）。
+- Dashboard：KV 写入连续 7 天为 0（`KV_DUAL_WRITE=0` 后）；D1 行写入稳定 ≤600/天（4 台、30 分钟）。
 - 设备新增/删除后前端 ≤30s 可见（不再等 `cacheTtl`）；`probe` 仍只读。
 - 历史数据连续无断层；`/health` 正常；回退开关关闭后功能无变化。
 
 ### 风险与回滚
-- 风险：迁移期间双读不一致（某设备只在 KV 有记录）——脚本先全量校验并打印差异清单，再安排切换。
-- 回滚：保留 KV 绑定与回退开关至观察期结束；出问题先打开回退开关，再回滚部署。
+- 风险：迁移期间双读不一致（某设备只在 KV 有记录）——`backfill` 返回差异清单并校验；部署顺序固定「迁移 → Worker → Pages → backfill」。
+- 回滚：保留 KV 绑定与旧键至观察期结束；出问题先把 `KV_DUAL_WRITE` 恢复为 `1`，再回滚 Pages / Worker 版本；未迁移时所有代码自动走 KV 回退。
 
 ---
 
@@ -286,3 +305,6 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 | 日期 | 内容 |
 |---|---|
 | 2026-12-27 | 初版：P0–P6 阶段、验收标准、写入预算与回滚预案 |
+| 2026-12-27 | P0 完成（接口鉴权、SSRF 校验、CORS 收紧、测试与 lint 基线、SMOKE/ROADMAP） |
+| 2026-12-27 | P1 完成（cron 30min、samples 去 REPLACE、devices 条件 upsert、主键范围清理、batch） |
+| 2026-12-27 | P2 代码完成（`migrations/0002`、`store.js`、`edgeCached`、backfill、`/api/health`、Worker D1 单一事实源 + `KV_DUAL_WRITE` 开关 + 每日清理 Cron）；待部署与 Dashboard 校准 |

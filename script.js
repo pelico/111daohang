@@ -128,8 +128,8 @@ document.addEventListener('DOMContentLoaded', function() {
     // --- 2. 选项卡切换逻辑 ---
     const iframeTabsLoaded = { 'tab-chat': false, 'tab-voice': false };
     const iframeTabSources = {
-        'tab-chat': 'yychat-chat/index.html?v=2e7a9b4',
-        'tab-voice': 'tmjlchat.html?v=2e7a9b4'
+        'tab-chat': 'yychat-chat/index.html?v=3d8f1b5',
+        'tab-voice': 'tmjlchat.html?v=3d8f1b5'
     };
     function handleTabs() {
         const tabButtons = document.querySelectorAll('.tab-button');
