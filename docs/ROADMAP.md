@@ -1,0 +1,288 @@
+# 改造路线图（Roadmap）
+
+- 制定日期：2026-12-27
+- 基线版本：`main` @ `79f41ee`（网站功能正常，线上可用）
+- 状态图例：`[ ]` 待办 / `[x]` 已完成 / `[~]` 进行中
+- 本文件是改造的**需求与验收依据**；README 只保留摘要与索引，二者同步更新。
+
+---
+
+## 0. 前提与原则
+
+### 0.1 平台可行性（已确认）
+
+全部改造在现有宿主上完成，**不换平台、不引入付费依赖**：
+
+| 能力 | 用法 | 免费档 |
+|---|---|---|
+| 静态资源 + Pages Functions | 根目录 `functions/` 文件路由，与静态资源同一次部署原子发布 | 有 |
+| D1 / KV | Pages 与 Worker 两侧绑定 | 有（D1 10 万行写/天、KV 1000 写/天，**账号级共享**） |
+| Cache API | `caches.default` 做接口边缘缓存 | 有 |
+| 定时任务 | 独立 Worker `scheduled`（Pages Functions 无 Cron Triggers） | 有 |
+| 前端路由 / 插件化 | 原生 ES Module + hash 路由 + manifest，无框架无构建 | 有 |
+
+注意：`yychat-chat/functions/` 不会被 Pages 识别，是死代码；所有 Functions 必须位于根 `functions/`。
+
+### 0.2 生产级守则
+
+1. 一次只做一件事；每个阶段可**独立部署、独立回滚**。
+2. 先预览后生产：Pages 预览地址按《附录 A 冒烟清单》验证后才升生产。
+3. 行为变更前先建护栏（测试 / 开关 / 双读）；不删生产数据。
+4. 数据演进走**扩展 → 迁移 → 校验 → 切读 → 观察 ≥7 天 → 收缩**。
+5. 配额红线：任何阶段 KV 写入 ≤ 30%（给其他项目留量），D1 行写入 ≤ 1%。
+6. 密钥只进环境变量；接口变更保留旧路径别名至少一版。
+7. 不破坏现有 6 个功能：常用网站、聊天室、精灵语音、服务监控、我的通知、天气仪表盘。
+
+---
+
+## 1. 阶段总览
+
+| 阶段 | 主题 | 是否改变线上行为 | 风险 | 前置 |
+|---|---|---|---|---|
+| P0 | 安全止血 + 工程基线 | 仅接口鉴权 | 低 | — |
+| P1 | 写入配额优化（不动 schema） | 无（采集频率/节流） | 低 | P0 的测试 |
+| P2 | KV → D1 单一事实源 | 无（设备增删更及时） | 中 | P1 |
+| P3 | 前端外壳（路由 / 侧栏 / 工作台 / 移动端） | 有（布局升级） | 中 | P0 |
+| P4 | 插件化与代码拆分 | 无 | 低 | P3 |
+| P5 | 功能域合并与安全深化 | 有 | 中高 | P2、P3、P4 |
+| P6 | 质量闭环（CI / 可观测 / 备份） | 无 | 低 | 可与 P1 并行启动 |
+
+依赖关系：P0 → P1 → P2 → P5；P0 → P3 → P4 → P5；P6 贯穿。
+
+---
+
+## 2. P0 · 安全止血与工程基线
+
+**目标**：不改变运行时行为，堵住未鉴权接口与 SSRF 面，建立文档、建表基线与回归基线。
+
+### 任务
+- [ ] **P0-1 统一钉钉代理**：删除 `yychat-chat/functions/api/dingtalk.js`（Pages 不识别的重复副本，且与根版本有行为差异：副本 body 带 `title`）；以 `functions/api/dingtalk.js` 为准并注明行为（钉钉 `text` 类型不展示 title）。
+- [ ] **P0-2 接口鉴权**：
+  - 首选：**Cloudflare Access**（Zero Trust 免费档 ≤50 用户，需自有域名接入 Pages）保护整站，或至少保护 `/api/nas/register|unregister|probe` 与 `/api/dingtalk`；
+  - 备选（未接 Access 时）：`SITE_API_TOKEN`（Pages 加密环境变量）校验 `Authorization: Bearer`，前端在设置页输入后存本地并统一由请求封装注入；**明确记录**：客户端可见 token 不是强安全边界，仅用于防误调 + 配合限流；
+  - Worker → Pages 内部调用 `/api/nas/probe` 增加 `X-Ingest-Token`（Worker secret），不再裸调。
+- [ ] **P0-3 SSRF 与输入校验**：
+  - `register`：仅 `https`；host 必须在 `ALLOWED_METRICS_HOSTS` 白名单（先在环境变量里登记现有设备）；拒绝私网/回环/元数据地址；设备数上限（如 10 台）；统一错误文案，不回显内部细节；
+  - `probe`：只抓已登记且启用设备；超时、响应体上限、仅 `text/plain` 解析。
+- [ ] **P0-4 CORS 收紧**：`functions/api/dingtalk.js` 的 `Access-Control-Allow-Origin: *` 改为自有域（Pages 域 + 自定义域）；同源调用无需 CORS。
+- [x] **P0-5 文档**：`README.md`、`docs/ROADMAP.md`（本次提交）。
+- [ ] **P0-6 建表基线**：`migrations/0001_init.sql` 记录**当前线上 schema**（执行前先只读核对：`wrangler d1 execute <DB> --remote --command "SELECT sql FROM sqlite_master WHERE type IN ('table','index')"`），并补 `.dev.vars.example`、`.env.example`、`package.json`（scripts：`dev` / `deploy` / `test` / `lint`）。
+- [ ] **P0-7 回归基线**：`tests/parse.test.js` 用真实 node_exporter 文本固化为 `functions/_lib/parse.js` 的行为（科学计数法、docker/veth 网卡、rootfs 选择、毫摄氏度），作为 P1/P4 的安全网。
+- [ ] **P0-8 冒烟清单固化**：把附录 A 落成 `docs/SMOKE.md`（或 CI 手工 checklist）。
+
+### 验收标准
+- 未携带凭据调用 `register` / `unregister` / `probe` / `dingtalk` 返回 401/403；携带正确凭据行为与现状一致。
+- 白名单外 URL、私网地址被 `register` 拒绝；已登记的现有设备不受影响。
+- 预览环境跑通附录 A 全部 6 项；线上 KV/D1 写入量不高于改造前。
+- `wrangler pages deploy` 成功，`wrangler deploy --dry-run` 通过。
+
+### 风险与回滚
+- 风险：鉴权/白名单配置错误会把线上前端挡住。
+- 防护：同一 Pages 部署同时上线前端与 Functions（原子）；白名单先放现有 host 再上线；先在预览域验证。
+- 回滚：Pages Dashboard 回滚上一部署（无数据变更）。
+
+---
+
+## 3. P1 · 写入配额优化（不动 schema）
+
+**目标**：在不变更任何表结构、不改前端的前提下，把 KV 写入从 ~58% 降到 ≤20%，D1 行写入降到 ≤1%。
+
+### 现状账（每设备/天，cron `*/10` = 144 轮，4 台设备）
+| 来源 | 库 | 现状 | P1 后 |
+|---|---|---|---|
+| `dev:state:{id}` put | KV | ~144（600s 节流基本每轮触发） | 48（30 分钟一轮） |
+| `device:list` / `dev:meta` put | KV | ~0（仅变更时） | ~0 |
+| `ingest:last_status` / `last_cleanup` | KV | ~8/天（全站） | ~8/天 |
+| `samples` INSERT OR REPLACE | D1 | 144 | 48（改普通 INSERT） |
+| `devices` upsert（每轮无条件刷新 `last_seen`） | D1 | 144 | ≈0–1（条件更新） |
+| 30 天滚动 DELETE | D1 | 144 | 48 |
+| 二级索引额外行 | D1 | +144~288 | +48~96（见 P1-4） |
+
+### 任务
+- [ ] **P1-1 降频**：`worker/ingest/wrangler.toml` `crons` 由 `*/10 * * * *` 改为 `*/30 * * * *`；同步复核 `SNAPSHOT_THROTTLE`（原 `4 * 600`）与 `STATE_WRITE_INTERVAL`（原 600），保证后台兜底快照新鲜度 ≤ 采样间隔（建议快照随每轮更新），并在 README 记录新节奏。
+- [ ] **P1-2 `devices` 条件 upsert**：仅当 `url`/`hostname` 变化或 `last_seen` 超过 24h 才更新（`ON CONFLICT ... DO UPDATE ... WHERE` 或先读后写），稳定态 ≤1 行/设备/天。
+- [ ] **P1-3 `samples` 去 REPLACE**：`INSERT OR REPLACE` → `INSERT ... ON CONFLICT(device_id, ts) DO NOTHING`，避免冲突时删+插双计。
+- [ ] **P1-4 清理与索引**：清理改为按 `device_id + ts` 走主键范围删除（`DELETE ... WHERE device_id=? AND ts<?`）替代按 `ts` 全局删；用 D1 Metrics 实测 `rows_written` 判断 `idx_samples_ts` 是否保留（索引变更属 DDL，放 P2 迁移窗口执行）。
+- [ ] **P1-5 合并提交**：`samples` + `devices` + `device state` 写入合并 `env.DB.batch([...])`（只降延迟/请求，不减行数，注意 batch 语义）。
+- [ ] **P1-6 前端零改动**：接口与字段完全不变。
+
+### 验收标准（4 台设备、30 分钟采样）
+- KV 写入从 ~580/天 降到 **≤200/天**（实测 Dashboard 连续 48h）。
+- D1 行写入从 ~1,700–2,900/天 降到 **≤600/天**。
+- 历史曲线 24h / 7d / 30d 与改造前一致；实时卡片、运行时间、温度、存储无异常；`/health` 正常。
+- 后台标签页兜底快照的延迟不超过一个采样周期。
+
+### 风险与回滚
+- 风险：`devices` 条件更新写错导致 `last_seen` 不更新或重复插行——用 4 台设备实跑一轮并检查 `devices`、`samples` 行数。
+- 风险：快照节流与 30 分钟 cron 叠加导致后台数据过旧——先改节流常量，再改 cron。
+- 回滚：还原 `wrangler.toml` 与 Worker 代码重新部署即可，无数据变更。
+
+---
+
+## 4. P2 · D1 单一事实源（KV → D1 收敛）
+
+**目标**：KV 写入归零，设备表/热状态/健康记录全部归 D1；消除双写与 `cacheTtl` 延迟；删除 KV 依赖。
+
+### 目标 schema（`migrations/0002_*.sql`，新增表，不动存量表）
+```sql
+-- 设备热状态：替代 KV dev:state:{id}（prev 计数器基准 + lastSnapshot）
+CREATE TABLE IF NOT EXISTS device_live (
+  device_id TEXT PRIMARY KEY,
+  ts INTEGER NOT NULL,
+  boot_time INTEGER,
+  prev_json TEXT NOT NULL,
+  snapshot_json TEXT,
+  written_at INTEGER NOT NULL
+);
+-- 采集运行记录：替代 KV ingest:last_status（仅状态变化/心跳时写）
+CREATE TABLE IF NOT EXISTS ingest_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  ok INTEGER NOT NULL,
+  duration_ms INTEGER,
+  results_json TEXT
+);
+-- 杂项标记：替代 KV ingest:last_cleanup 等
+CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+```
+- `devices` / `samples` 存量表沿用；`devices.id` 规则统一到 `shared/device-id`，**存量 id 不重算**。
+
+### 任务
+- [ ] **P2-1 迁移脚本**：读 KV `device:list` / `dev:meta:*` / `dev:state:*` → 写 `devices`、`device_live`；校验行数与抽样内容；只读 KV、不逐 key 删除。
+- [ ] **P2-2 部署顺序（Worker 与 Pages 独立，需要双读窗口）**：
+  1. Worker 改双写：`device_live` 必写，KV `dev:state` 保留；
+  2. Pages Functions 改双读：D1 优先，无记录回退 KV（开关 `USE_KV_FALLBACK`）；
+  3. 观察 ≥7 天：两边数据一致、`/health` 正常、写入统计达标；
+  4. 去掉 KV 写入与回退 → 移除 Pages/Worker 的 KV 绑定 → 删除命名空间（DELETE 键会计入配额，删命名空间不会）。
+- [ ] **P2-3 边缘缓存**：`/api/nas/index`、`/api/nas/realtime` 用 `caches.default` 缓存 15–30s（替代 `cacheTtl`），加 `Cache-Tag`/按需失效或短 TTL 即可。
+- [ ] **P2-4 清理与保留**：30 天保留策略集中到每日 cron（或每 6h 节流标记放 `settings`）；`ingest_runs` 只保留最近 N 条（随清理一起）。
+- [ ] **P2-5 校准**：写入量、读取量在 Dashboard 复核（目标：KV 写 0；D1 行写 ≤600/天；D1 读在 5M/天 的 5% 以内）。
+
+### 验收标准
+- Dashboard：KV 写入连续 7 天为 0；D1 行写入稳定 ≤600/天（4 台、30 分钟）。
+- 设备新增/删除后前端 ≤30s 可见（不再等 `cacheTtl`）；`probe` 仍只读。
+- 历史数据连续无断层；`/health` 正常；回退开关关闭后功能无变化。
+
+### 风险与回滚
+- 风险：迁移期间双读不一致（某设备只在 KV 有记录）——脚本先全量校验并打印差异清单，再安排切换。
+- 回滚：保留 KV 绑定与回退开关至观察期结束；出问题先打开回退开关，再回滚部署。
+
+---
+
+## 5. P3 · 前端外壳：路由 / 侧栏 / 工作台 / 移动端
+
+**目标**：从“单列 + 6 个平铺标签 + 全局 NAS 卡片”升级为“外壳 + hash 路由 + 分组导航 + 工作台首页 + 统一页面骨架”，视觉风格（青蓝渐变 + 白卡）保持。
+
+### 任务（按风险从低到高）
+- [ ] **P3-1 hash 路由**：`#/home`、`#/links`、`#/monitor`、`#/weather`、`#/notifications`、`#/chat`、`#/voice`、`#/settings`；刷新保留、可回退、可深链；无 hash 时默认 `#/home`。
+- [ ] **P3-2 壳适配层（先不动视觉）**：`handleTabs` 改由路由 + 模块注册表驱动；标签栏横向滚动不换行、活动项 `scrollIntoView`；`tabLastLoaded` / `iframeTabsLoaded` / `iframeTabSources` 收进注册表；补 `role="tab"` / `aria-selected` / 键盘左右切换。
+- [ ] **P3-3 结构升级**：桌面 ≥1024 左侧可折叠侧栏（240px ↔ 64px），分组 工作台 / 服务 / 消息 / 工具 / 设置；工作台首页 = 卡片网格（NAS 实时概览、天气摘要、未读通知、快捷链接）；`#nas-realtime-wrapper` 从 `.tabs` 前移入工作台；`initNasModule` 的轮询随激活/可见性启停。
+- [ ] **P3-4 移动端**：底部导航（4 主入口 + 更多）或横向滚动顶栏（二选一，按 360/375/390/414 宽验收）；单列内容；安全区 `env(safe-area-inset-*)`。
+- [ ] **P3-5 iframe 模块**：去壳中壳；高度以 `100dvh - header` 计算替代 `75vh`；或聊天/语音改为独立整页路由，门户只留入口卡；`postMessage` 协议（ready / theme / notify / badge / resize / open-tab）。
+- [ ] **P3-6 样式与规范**：`style.css` 拆 `core.css`（tokens、布局、tabs）+ 模块 css；统一 `page-header / toolbar / empty / loading / error` 骨架；不引入 CSS 框架。
+- [ ] **P3-7 注册表**：`plugins/manifest.js` 字段定稿：`{ id, title, icon, group, order, route, layout: 'module' | 'page' | 'frame', entry?, frame?, css?, settingsSchema?, writesPerDay? }`。
+
+### 验收标准
+- 6 个功能逐项与现状一致；桌面 + 移动端（真机或 DevTools）无横向溢出、无遮挡；刷新/返回/深链正确。
+- 控制台无报错；首屏阻塞请求不增加；离开模块后其轮询停止（DevTools Network 验证）。
+- 单次部署可回滚（纯前端，无数据变更）；首次上线用开关 `LEGACY_TABS=1` 保留旧布局一版。
+
+### 风险与回滚
+- 风险：一次性改动布局与逻辑耦合大——拆成 P3-1/P3-2 先上（几乎无视觉变化），验证一周后再上 P3-3/P3-4。
+- 回滚：Pages 回滚上一部署；旧布局开关兜底。
+
+---
+
+## 6. P4 · 插件化与代码拆分（行为不变）
+
+**目标**：新功能 = “一个自包含目录 + manifest 一行”，外壳不再随功能增长。
+
+### 任务
+- [ ] **P4-1 前端拆分**：`script.js` 按现有分段迁移为 `plugins/{links,monitor,notifications,weather,chat,voice}/index.js`；`ctx` 提供 `api / poll / events / ui / charts / settings / badge`；逻辑平移而非重写，`escapeHtml / fetchWithTimeout / fetchWithRetry / registerChart` 收进 `core/`。
+- [ ] **P4-2 设置中心**：齿轮弹窗升级为设置页；NAS 源、通知、天气、聊天配置按 `settingsSchema` 自动渲染。
+- [ ] **P4-3 后端共享层**：`shared/` 收敛 `parse.js`（`functions/_lib/parse.js` 与 Worker 内联两份合一）、`device-id.js`、`sanitize.js`；`functions/_lib/{http,auth,validate}.js` 统一 `json()/错误/CORS/校验`。
+- [ ] **P4-4 接口语义化**：`GET/POST/DELETE /api/nas/devices` 替代 `index/register/unregister`；旧路径保留薄别名一版并标注废弃；`history/probe/realtime/dingtalk` 路径不变。
+- [ ] **P4-5 cron 注册表**：`worker/ingest/src/schedules.js` `[{ cron, handler }]`，`scheduled` 按 `event.cron` 分发；写预算校验（manifest 的 `writesPerDay` 与任务实际写入比对）。
+- [ ] **P4-6 单测补齐**：`parse`、`device-id`、history 分桶边界、dingtalk 去重（依赖注入 mock）。
+
+### 验收标准
+- 演示 PR：新增一个示例插件只改动“插件目录 + manifest 一行 + 后端目录”，外壳零改动；移除后无残留。
+- 旧接口别名可用；API 返回结构与现状一致；KV/D1 写入量不高于 P2 后水平。
+- 单测在 CI 通过（P6 接入前本地可跑）。
+
+### 风险与回滚
+- 风险：拆分时逻辑漂移——每个模块迁移后逐项比对原行为；页面按附录 A 回归。
+- 回滚：Pages / Worker 各自回滚；旧路径别名保持期间不需回滚前端。
+
+---
+
+## 7. P5 · 功能域合并与安全深化
+
+**目标**：把“通知 / 聊天室 / 精灵语音”收敛到统一消息域，并补齐聊天与传声筒的鉴权短板。
+
+### 任务
+- [ ] **P5-1 消息中心（先壳后内核）**：统一样式、未读计数、通知入口、设置项；三类消息先各自为 channel，不改传输。
+- [ ] **P5-2 聊天室鉴权**：公共 EMQX MQTT → 带房间 token 或迁移到自有 WS（Worker + Durable Object，按免费额度评估）；限制消息大小与类型；图片 dataURL 大小上限。
+- [ ] **P5-3 钉钉推送服务端化**：由消息到达/服务端事件触发，客户端去重只保留 UI 效果，防止任意刷推送；复用四层去重。
+- [ ] **P5-4 精灵语音鉴权**：`tmjlchat.html` 密码不再存 `localStorage` 明文，改服务端签发短期 token/HttpOnly cookie；`/clear`、`/history` 加鉴权——**需与 `tm-api` 后端同步改造**（不在本仓库，需单独立项）。
+- [ ] **P5-5 运行时二选一评估**：默认维持“Pages Functions + 独立 Worker”（源站对 Worker 出口 403，已验证 Pages 出口可抓）；仅当源站放行 Worker 出口后再评估单 Worker 方案，评估结论写入 ADR。
+
+### 验收标准
+- 未登录/无 token 无法读历史消息、无法清空；钉钉推送只由服务端触发且不重复。
+- 三类消息在同一入口可读、未读数正确；原聊天/语音入口仍可用（重定向或保留）。
+- 安全项逐条有对应测试或验证记录。
+
+### 风险与回滚
+- 风险：跨仓库改造（`tm-api`）与公共 MQTT 迁移影响面大——分两期：先前端/网关侧加 token 校验并兼容旧格式，再切传输。
+- 回滚：各子项独立开关；传输迁移保留旧通道一个过渡版本。
+
+---
+
+## 8. P6 · 质量闭环与运维
+
+- [ ] **P6-1 CI**：`.github/workflows/ci.yml`：install → lint → unit test → `wrangler pages deploy --branch=<pr>` 预览 / `wrangler deploy --dry-run`。
+- [ ] **P6-2 Lint/Format**：biome 或 eslint + prettier，仅覆盖改动文件，不做全仓格式化以免噪音。
+- [ ] **P6-3 可观测**：`/api/health` 聚合最近 `ingest_runs` + 采样新鲜度；ingest 连续失败达阈值时用现有钉钉 webhook 告警（带防抖）；Worker `console.log` 结构化。
+- [ ] **P6-4 备份**：每周 `wrangler d1 export` 存档（本地或私有仓库 artifact）；上线前手工导出一次。
+- [ ] **P6-5 版本自动化（可选）**：静态资源 hash 文件名（esbuild/vite）替代手工 `?v=` 递增；在此之前仍沿用 `?v=` 并写入发布检查单。
+- [ ] **P6-6 文档**：ADR（KV→D1、鉴权方案、运行时选择）、runbook（配额告警、回滚、迁移）。
+
+---
+
+## 附录 A · 冒烟清单（每次部署前在预览地址执行）
+
+| # | 功能 | 检查点 |
+|---|---|---|
+| 1 | 常用网站 | 3 组链接可点、计数 `site-count` 正确、“百度一下”搜索可用 |
+| 2 | 聊天室 | 进入房间、发文本、大表情动画、画板发送、DingTalk 图标为成功 |
+| 3 | 精灵语音 | 登录、拉取历史、发送消息（文本）/语音播放 |
+| 4 | 服务监控 | 实时卡片数值刷新、运行时间、历史图 24h/7d/30d 切换、添加/删除设备 |
+| 5 | 我的通知 | 列表加载、刷新按钮、空/错状态 |
+| 6 | 天气仪表盘 | 当前卡片、温度/湿度趋势图、tooltip |
+| 7 | 路由/深链（P3 后） | 刷新保留、回退、移动端无横向溢出 |
+| 8 | 写入量 | Dashboard 当日 KV/D1 写入不超过阶段红线 |
+
+## 附录 B · 发布与回滚检查单
+
+- [ ] 变更说明：影响面 / 是否涉及 schema / 是否涉及前端 / 是否涉及 Worker
+- [ ] 本地或预览验证通过（附录 A）
+- [ ] 数据类：已导出备份；迁移先行；回退开关可用
+- [ ] 发布顺序：见各阶段（P2 为 Worker 先、Pages 后；其余同时或纯前端）
+- [ ] 观察 24–48h：`/health`、Dashboard 写入量、控制台错误
+- [ ] 回滚步骤已写在 PR 描述中（Pages Dashboard 回滚 / `wrangler rollback`）
+
+## 附录 C · 明确不做
+
+- 不引入 SPA 框架、微前端、Module Federation（原生 ESM + manifest 足够）。
+- 不做远端插件市场/从数据库动态加载 manifest（安全面与版本兼容成本不值）。
+- 不为了指标重构已稳定的外部服务（`jy-api`、`up-api`、`tq-api` 等），仅在需要鉴权时联合改造。
+- 不把定时任务塞进 Pages Functions（平台不支持 Cron Triggers）。
+- 不提前升级付费套餐：先按本路线图把 KV 写入降到 0、D1 控制在 1% 以内。
+
+---
+
+## 变更记录
+
+| 日期 | 内容 |
+|---|---|
+| 2026-12-27 | 初版：P0–P6 阶段、验收标准、写入预算与回滚预案 |
