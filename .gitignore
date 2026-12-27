@@ -13,3 +13,10 @@ node_modules/
 .DS_Store
 Thumbs.db
 *.log
+
+# 本地环境变量与导出备份（禁止入库）
+.dev.vars
+.env
+.env.*
+!.dev.vars.example
+backups/

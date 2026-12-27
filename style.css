@@ -184,6 +184,7 @@ footer { text-align: center; margin-top: 60px; padding: 25px; color: rgba(255, 2
 .add-nas-form { display: flex; gap: 10px; margin-bottom: 25px; }
 .add-nas-form input { flex-grow: 1; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 1rem; }
 .add-nas-form button { padding: 10px 15px; background-color: var(--primary-color); color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+.settings-hint { font-size: 0.85rem; color: var(--text-light); margin: -12px 0 12px; }
 .nas-url-list { max-height: 200px; overflow-y: auto; }
 .nas-url-item { display: flex; justify-content: space-between; align-items: center; padding: 10px; background-color: var(--surface-nested); border-radius: 6px; margin-bottom: 10px; }
 .nas-url-item span { word-break: break-all; margin-right: 15px; }

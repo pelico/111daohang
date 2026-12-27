@@ -1,0 +1,19 @@
+# 复制为 .dev.vars（本地 wrangler pages dev 读取；.dev.vars 已被 .gitignore 忽略）
+# 线上在 Cloudflare Pages → 项目 → Settings → Environment variables 中配置同名变量（Production 与 Preview 都要）。
+# 注意：这里是示例占位值，不要提交真实密钥。
+
+# 浏览器端接口令牌：/api/nas/* 与 /api/dingtalk 需要 Authorization: Bearer <SITE_API_TOKEN>
+# 不配置 = 保持开放（兼容模式）；配置后需在前端「设置 → 接口访问令牌」填写同一值
+SITE_API_TOKEN=change-me-site-token
+
+# Worker → /api/nas/probe 的机器令牌：Worker 端用 `wrangler secret put INGEST_TOKEN` 配置同值
+INGEST_TOKEN=change-me-ingest-token
+
+# 允许登记的 metrics 主机白名单（逗号分隔，支持 *.example.com）；留空 = 允许任意 https 公网主机（仍拦截内网/环回/元数据地址）
+ALLOWED_METRICS_HOSTS=wkyapi.111312.xyz
+
+# 设备数量上限
+MAX_DEVICES=10
+
+# 允许跨域调用 /api/dingtalk 的来源（逗号分隔，如 https://example.com）；同源调用无需配置
+ALLOWED_ORIGINS=

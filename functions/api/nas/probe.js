@@ -1,9 +1,13 @@
 // Pages Function: GET /api/nas/probe
 // 按需即时抓取各 metrics 源（前台打开/持续轮询用），返回"原始计数"供前端差分算实时速率/CPU。
 // 关键：只读 KV 决定抓哪些源、抓完即返回，**不写 KV / 不写 D1**，避免高频轮询撞穿免费写入额度。
+// 鉴权：SITE_API_TOKEN（Bearer）或 Worker 的 X-Ingest-Token（可选，未配置时保持开放以兼容）。
 import { parseVmMetrics } from '../../_lib/parse.js';
+import { json } from '../../_lib/http.js';
+import { checkAuth } from '../../_lib/auth.js';
 
 const FETCH_TIMEOUT_MS = 8000;
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // node_exporter 文本通常几十 KB，2MB 足够
 // 物理合理性上限（与 ingest 一致）：温度合理范围
 const TEMP_MIN = -20, TEMP_MAX = 120;
 
@@ -24,10 +28,14 @@ function sanitizeTemp(v) {
 
 export async function onRequestGet(ctx) {
 	const env = ctx.env;
+	const denied = checkAuth(ctx.request, env, { allowIngest: true });
+	if (denied) return denied;
+
 	// cacheTtl: 边缘缓存 60s，前端 5s 轮询时不再每次打到 KV（KV 读计数骤降）
 	const ids = (await env.KV.get('device:list', { type: 'json', cacheTtl: 60 })) || [];
-	const metas = await Promise.all(ids.map(id => env.KV.get(`dev:meta:${id}`, { type: 'json', cacheTtl: 60 })));
-	const sources = ids
+	const list = Array.isArray(ids) ? ids.filter(x => typeof x === 'string') : [];
+	const metas = await Promise.all(list.map(id => env.KV.get(`dev:meta:${id}`, { type: 'json', cacheTtl: 60 })));
+	const sources = list
 		.map((id, i) => ({ id, url: metas[i] && metas[i].url }))
 		.filter(s => s.url);
 
@@ -40,7 +48,12 @@ export async function onRequestGet(ctx) {
 			try {
 				const res = await fetch(s.url, { signal: controller.signal, headers: { accept: 'text/plain' } });
 				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				const ct = (res.headers.get('content-type') || '').toLowerCase();
+				if (ct && !ct.includes('text/plain')) throw new Error('unexpected content-type');
+				const len = parseInt(res.headers.get('content-length') || '0', 10);
+				if (Number.isFinite(len) && len > MAX_BODY_BYTES) throw new Error('response too large');
 				text = await res.text();
+				if (text.length > MAX_BODY_BYTES) throw new Error('response too large');
 			} finally {
 				clearTimeout(timer);
 			}
@@ -63,11 +76,4 @@ export async function onRequestGet(ctx) {
 	}));
 
 	return json({ ts: Math.floor(nowMs / 1000), mode: 'probe', devices: devices.filter(Boolean) });
-}
-
-function json(obj, status = 200) {
-	return new Response(JSON.stringify(obj), {
-		status,
-		headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-	});
 }

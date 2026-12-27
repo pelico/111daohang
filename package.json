@@ -1,0 +1,19 @@
+{
+  "name": "111daohang",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Valar Morghulis - 个人导航中心（Cloudflare Pages + Functions + Worker）",
+  "scripts": {
+    "test": "node --test",
+    "lint": "node scripts/check.mjs",
+    "dev": "wrangler pages dev . --d1=DB --kv=KV",
+    "deploy": "wrangler pages deploy .",
+    "deploy:worker": "cd worker/ingest && wrangler deploy",
+    "db:migrate": "wrangler d1 migrations apply nas-history --remote",
+    "db:export": "node scripts/export-d1.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

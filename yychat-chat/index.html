@@ -477,9 +477,15 @@
     updateIcon("pending", "推送中…");
     try {
       var body = { title: title, content: content || "", tag: tag };
+      var headers = { "Content-Type": "application/json" };
+      // 与主站共用 localStorage 中的接口令牌（服务端配置 SITE_API_TOKEN 后必填）
+      try {
+        var apiToken = localStorage.getItem("site.apiToken");
+        if (apiToken) headers["Authorization"] = "Bearer " + apiToken;
+      } catch (e2) {}
       fetch(DING_API, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: headers,
         body: JSON.stringify(body)
       }).then(function (resp) { return resp.json(); }).then(function (data) {
         if (data && data.errcode === 0) {

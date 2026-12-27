@@ -65,6 +65,24 @@ document.addEventListener('DOMContentLoaded', function() {
         for (const [id, c] of Array.from(chartRegistry.entries())) destroyChartById(id);
     }
 
+    // ==================== 接口令牌（P0 鉴权，可选） ====================
+    // 服务端在 Pages 环境变量配置 SITE_API_TOKEN 后，/api/* 需要 Authorization: Bearer <token>。
+    // 令牌由用户在设置弹窗填写后保存在本机 localStorage（不同步到任何服务器）。
+    const API_TOKEN_KEY = 'site.apiToken';
+    function getApiToken() {
+        try { return localStorage.getItem(API_TOKEN_KEY) || ''; } catch (e) { return ''; }
+    }
+    function setApiToken(v) {
+        try { v ? localStorage.setItem(API_TOKEN_KEY, v) : localStorage.removeItem(API_TOKEN_KEY); } catch (e) {}
+    }
+    // 所有同源 /api/* 请求统一走这里：自动附带令牌，超时/取消行为与 fetchWithTimeout 一致
+    function apiFetch(url, options = {}, timeoutMs = 15000) {
+        const token = getApiToken();
+        const headers = new Headers(options.headers || {});
+        if (token) headers.set('Authorization', 'Bearer ' + token);
+        return fetchWithTimeout(url, { ...options, headers }, timeoutMs);
+    }
+
     // ==================== 响应式检测（P2 顺便修一下） ====================
     let isMobile = window.innerWidth <= 768;
     const mql = window.matchMedia('(max-width: 768px)');
@@ -319,14 +337,14 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('nas-history-section')?.remove();
         let devices = [];
         try {
-            const res = await fetchWithTimeout(NAS_INDEX_API, { cache: 'no-store' }, 15000);
+            const res = await apiFetch(NAS_INDEX_API, { cache: 'no-store' }, 15000);
             const data = res.ok ? await res.json() : {};
             devices = (data && Array.isArray(data.devices)) ? data.devices : [];
         } catch (e) { devices = []; }
         // KV 不可用（如配额超限）时降级：从 D1 历史索引取最近活跃设备，保证历史图仍能展示
         if (!devices.length) {
             try {
-                const res = await fetchWithTimeout(`${NAS_HISTORY_API}?range=${encodeURIComponent(nasHistoryRange)}`, { cache: 'no-store' }, 20000);
+                const res = await apiFetch(`${NAS_HISTORY_API}?range=${encodeURIComponent(nasHistoryRange)}`, { cache: 'no-store' }, 20000);
                 if (res.ok) {
                     const data = await res.json();
                     const list = (data && Array.isArray(data.devices)) ? data.devices : [];
@@ -372,7 +390,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const qs = new URLSearchParams({ devices: nasSelectedDevices.join(','), range: nasHistoryRange });
         let points = [];
         try {
-            const res = await fetchWithTimeout(NAS_HISTORY_API + '?' + qs.toString(), { cache: 'no-store' }, 20000);
+            const res = await apiFetch(NAS_HISTORY_API + '?' + qs.toString(), { cache: 'no-store' }, 20000);
             if (res.ok) { const data = await res.json(); points = (data && data.points) || data.devices || []; }
         } catch (e) { console.error('NAS 历史加载失败:', e); }
         renderNasHistoryChartsFromPoints(points, nasHistoryRange);
@@ -744,7 +762,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // ============ 顶部实时卡片 ============
         async function fetchRealtime() {
-            const res = await fetchWithTimeout(NAS_API.realtime, { cache: 'no-store' }, 15000);
+            const res = await apiFetch(NAS_API.realtime, { cache: 'no-store' }, 15000);
             if (!res.ok) throw new Error(`realtime ${res.status}`);
             const data = await res.json();
             return (data && Array.isArray(data.devices)) ? data.devices : [];
@@ -793,7 +811,14 @@ document.addEventListener('DOMContentLoaded', function() {
         // 前台 probe：即时抓源 + 前端差分算速率/CPU，不写 DB
         async function updateViaProbe() {
             try {
-                const res = await fetchWithTimeout(NAS_API.probe, { cache: 'no-store' }, 15000);
+                const res = await apiFetch(NAS_API.probe, { cache: 'no-store' }, 15000);
+                if (res.status === 401) {
+                    const box = document.getElementById('nas-grid-container');
+                    if (box && !nasDevices.length) {
+                        box.innerHTML = `<div class="nas-empty-text">接口需要访问令牌：请点击右上角 <i class="fas fa-cog"></i>，在设置里填入访问令牌后重试。</div>`;
+                    }
+                    return;
+                }
                 if (!res.ok) throw new Error(`probe ${res.status}`);
                 const data = await res.json();
                 const devices = (data && Array.isArray(data.devices)) ? data.devices : [];
@@ -897,13 +922,15 @@ document.addEventListener('DOMContentLoaded', function() {
         // ============ 设置弹窗：设备注册/注销（写入服务器 KV） ============
         async function postJson(url, body) {
             try {
-                const res = await fetchWithTimeout(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 15000);
-                return await res.json().catch(() => ({}));
+                const res = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 15000);
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok && data && !data.error) data.error = `HTTP ${res.status}`;
+                return data;
             } catch (e) { return { ok: false, error: e.message }; }
         }
         async function loadDeviceList() {
             try {
-                const res = await fetchWithTimeout(NAS_API.index, { cache: 'no-store' }, 15000);
+                const res = await apiFetch(NAS_API.index, { cache: 'no-store' }, 15000);
                 const data = res.ok ? await res.json() : {};
                 return (data && Array.isArray(data.devices)) ? data.devices : [];
             } catch (e) { return []; }
@@ -940,12 +967,25 @@ document.addEventListener('DOMContentLoaded', function() {
             const addButton = document.getElementById('add-nas-button');
             const urlInput = document.getElementById('new-nas-url');
             const urlListContainer = document.getElementById('nas-url-list');
+            const tokenInput = document.getElementById('api-token-input');
+            const saveTokenBtn = document.getElementById('save-token-button');
             if (!icon || !overlay || !closeButton || !addButton || !urlInput || !urlListContainer) return;
-            const openModal = () => { renderUrlListInModal(); overlay.style.display = 'flex'; };
+            const openModal = () => {
+                if (tokenInput) tokenInput.value = getApiToken();
+                renderUrlListInModal();
+                overlay.style.display = 'flex';
+            };
             const closeModal = () => { overlay.style.display = 'none'; };
             icon.addEventListener('click', openModal);
             closeButton.addEventListener('click', closeModal);
             overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+            if (saveTokenBtn && tokenInput) {
+                saveTokenBtn.addEventListener('click', () => {
+                    setApiToken(tokenInput.value.trim());
+                    renderUrlListInModal();
+                    usingProbe ? updateViaProbe() : updateViaSnapshot();
+                });
+            }
             addButton.addEventListener('click', async () => {
                 const newUrl = urlInput.value.trim();
                 if (!newUrl) return;
@@ -956,7 +996,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     usingProbe ? updateViaProbe() : updateViaSnapshot();
                     if (typeof loadNasMonitoring === 'function') loadNasMonitoring();
                 } else {
-                    alert('登记失败: ' + (r.error || '未知错误'));
+                    alert('登记失败: ' + (r.message || r.error || '未知错误'));
                 }
             });
             urlListContainer.addEventListener('click', async (e) => {

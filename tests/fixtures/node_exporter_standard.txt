@@ -1,0 +1,41 @@
+# HELP node_uname_info Labeled system information as provided by the uname system call.
+# TYPE node_uname_info gauge
+node_uname_info{nodename="nas-node",release="6.1.0-1",version="#1 SMP",machine="x86_64"} 1
+# HELP node_boot_time_seconds Node boot time, in unixtime.
+# TYPE node_boot_time_seconds gauge
+node_boot_time_seconds 1.7356608e+09
+# HELP node_cpu_seconds_total Seconds the CPUs spent in each mode.
+# TYPE node_cpu_seconds_total counter
+node_cpu_seconds_total{cpu="0",mode="idle"} 1.23456789e+06
+node_cpu_seconds_total{cpu="0",mode="iowait"} 123.45
+node_cpu_seconds_total{cpu="0",mode="system"} 3456.78
+node_cpu_seconds_total{cpu="0",mode="user"} 23456.7
+node_cpu_seconds_total{cpu="1",mode="idle"} 1.11111111e+06
+node_cpu_seconds_total{cpu="1",mode="iowait"} 98.7
+node_cpu_seconds_total{cpu="1",mode="system"} 2345.67
+node_cpu_seconds_total{cpu="1",mode="user"} 12345.6
+# HELP node_network_receive_bytes_total Network device statistic receive_bytes.
+node_network_receive_bytes_total{device="eth0"} 12345678901234567890
+node_network_transmit_bytes_total{device="eth0"} 5.37e+09
+node_network_receive_bytes_total{device="docker0"} 999999999
+node_network_transmit_bytes_total{device="docker0"} 888888888
+node_network_receive_bytes_total{device="veth1a2b3c"} 777777777
+node_network_transmit_bytes_total{device="veth1a2b3c"} 666666666
+node_network_receive_bytes_total{device="lo"} 555555555
+node_network_transmit_bytes_total{device="lo"} 444444444
+node_network_receive_bytes_total{device="tailscale0"} 333333333
+node_network_transmit_bytes_total{device="tailscale0"} 222222222
+# HELP node_memory_MemTotal_bytes Memory information field MemTotal_bytes.
+node_memory_MemTotal_bytes 8589934592
+node_memory_MemAvailable_bytes 5.36870912e+09
+# HELP node_hwmon_temp_input Hardware monitor temperature (millidegrees Celsius).
+node_hwmon_temp_input{sensor="temp1",chip="platform_coretemp_0"} 42000
+# HELP node_filesystem_size_bytes Filesystem size in bytes.
+node_filesystem_size_bytes{device="/dev/root",fstype="ext4",mountpoint="/"} 1.073741824e+11
+node_filesystem_avail_bytes{device="/dev/root",fstype="ext4",mountpoint="/"} 5.36870912e+10
+node_filesystem_size_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/boot"} 1.073741824e+09
+node_filesystem_avail_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/boot"} 5.36870912e+08
+node_filesystem_size_bytes{device="tmpfs",fstype="tmpfs",mountpoint="/run"} 4.294967296e+08
+node_filesystem_avail_bytes{device="tmpfs",fstype="tmpfs",mountpoint="/run"} 4.294967296e+08
+node_filesystem_size_bytes{device="overlay",fstype="overlay",mountpoint="/var/lib/docker/overlay2"} 9.999999999e+12
+node_filesystem_avail_bytes{device="overlay",fstype="overlay",mountpoint="/var/lib/docker/overlay2"} 9.999999999e+12

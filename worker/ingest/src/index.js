@@ -259,7 +259,13 @@ async function fetchViaProbe(env) {
 	// 兜底硬编码：用 Dashboard「编辑代码」部署时不会带入 wrangler.toml 的 vars
 	const probeUrl = env.PROBE_URL || 'https://111daohang.pages.dev/api/nas/probe';
 	try {
-		const res = await fetch(probeUrl, { headers: { accept: 'application/json' } });
+		const headers = { accept: 'application/json' };
+		// Pages 侧配置了 INGEST_TOKEN 后，机器调用必须带 X-Ingest-Token（与 Pages 环境变量同值）
+		if (env.INGEST_TOKEN) headers['X-Ingest-Token'] = env.INGEST_TOKEN;
+		const res = await fetch(probeUrl, { headers });
+		if (res.status === 401 || res.status === 403) {
+			throw new Error(`probe 鉴权失败 HTTP ${res.status}（检查 Worker secret INGEST_TOKEN 与 Pages 环境变量是否一致）`);
+		}
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
 		const data = await res.json();
 		const list = (data && Array.isArray(data.devices)) ? data.devices : [];
@@ -528,3 +534,6 @@ function json(obj, status = 200) {
 		headers: { 'Content-Type': 'application/json; charset=utf-8' },
 	});
 }
+
+// 具名导出仅供单测校验「Worker 内联副本 == functions/_lib/parse.js」（Dashboard 单文件部署不受影响）
+export { parseVmMetrics, deviceIdFor, safeRate, clampPct, sanitizeTemp };

@@ -3,14 +3,27 @@
 //   /api/nas/history?device=wkyapi&range=7d
 //   /api/nas/history?devices=a,b&range=24h
 //   /api/nas/history            -> 设备索引（未指定 device 时）
+// 鉴权：SITE_API_TOKEN（可选，未配置时保持开放以兼容）
+import { json } from '../../_lib/http.js';
+import { checkAuth } from '../../_lib/auth.js';
+
+const DEVICE_ID_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
+const MAX_DEVICES = 20;
+
 export async function onRequestGet(ctx) {
 	const env = ctx.env;
+	const denied = checkAuth(ctx.request, env);
+	if (denied) return denied;
+
 	const u = new URL(ctx.request.url);
 	const device = u.searchParams.get('device');
-	const range = u.searchParams.get('range') || '7d';
-	const devices = device
+	const rawRange = u.searchParams.get('range') || '7d';
+	const range = Object.prototype.hasOwnProperty.call({ '24h': 1, '7d': 1, '30d': 1 }, rawRange) ? rawRange : '7d';
+	const devices = (device
 		? [device]
-		: (u.searchParams.get('devices') || '').split(',').map(s => s.trim()).filter(Boolean);
+		: (u.searchParams.get('devices') || '').split(',').map(s => s.trim()).filter(Boolean))
+		.filter(id => DEVICE_ID_RE.test(id))
+		.slice(0, MAX_DEVICES);
 
 	const buckets = { '24h': 3600, '7d': 6 * 3600, '30d': 86400 };
 	const bucket = buckets[range] || buckets['7d'];
@@ -41,7 +54,8 @@ export async function onRequestGet(ctx) {
 				 ORDER BY ts ASC`
 			).bind(bucket, ...devices, start, nowSec, bucket).all()).results;
 		} catch (e) {
-			return json({ ts: nowSec, error: 'db_error', message: (e && e.message) || String(e) }, 500);
+			console.error('history query failed', e);
+			return json({ ts: nowSec, error: 'db_error', message: 'history query failed' }, 500);
 		}
 		return json({ ts: nowSec, range, bucket, devices, points: rows });
 	}
@@ -54,7 +68,8 @@ export async function onRequestGet(ctx) {
 			 FROM samples WHERE ts >= ? GROUP BY device_id`
 		).bind(start).all()).results;
 	} catch (e) {
-		return json({ ts: nowSec, error: 'db_error', message: (e && e.message) || String(e) }, 500);
+		console.error('history index query failed', e);
+		return json({ ts: nowSec, error: 'db_error', message: 'history query failed' }, 500);
 	}
 	return json({ ts: nowSec, range, mode: 'index', devices: list });
 }
@@ -66,11 +81,4 @@ function toSec(range) {
 		case '30d': return 30 * 86400;
 		default: return 7 * 86400;
 	}
-}
-
-function json(obj, status = 200) {
-	return new Response(JSON.stringify(obj), {
-		status,
-		headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-	});
 }

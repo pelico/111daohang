@@ -31,6 +31,12 @@
                     <input type="url" id="new-nas-url" placeholder="例如: https://my-nas.example.com/metrics" required>
                     <button id="add-nas-button">添加</button>
                 </div>
+                <h3>接口访问令牌（可选）:</h3>
+                <p class="settings-hint">服务端配置了 <code>SITE_API_TOKEN</code> 后，需在此填写相同令牌才能增删设备；未配置可留空。</p>
+                <div class="add-nas-form">
+                    <input type="password" id="api-token-input" placeholder="未启用鉴权可留空" autocomplete="off">
+                    <button id="save-token-button">保存令牌</button>
+                </div>
                 <h3>当前监控列表:</h3>
                 <div class="nas-url-list" id="nas-url-list">
                     <!-- URL 列表将由 JS 动态生成 -->
