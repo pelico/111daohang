@@ -211,6 +211,7 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 - 回滚开关：`?legacy=1`、`localStorage['app.legacyTabs']='1'` 或 `window.LEGACY_TABS=1` → `html.legacy-tabs`，恢复「单列 + 换行标签栏 + 全局 NAS 卡片」旧布局（不含 `home` / `more` 两个新路由，均映射到 `#/links`）。
 - 单测：`tests/manifest.test.js` 覆盖 `parseHash` / `resolveRoute` / 注册表字段与唯一性 / 分组与底栏自洽 / `index.html` 关键 id 与资源版本号。
 - 实测反馈修正（2026-12-27）：侧栏收起时隐藏 `.nav-item-label`（此前文字被裁切）；工作台统一间距变量 `--gap-card`（NAS 卡片网格 / 工作区网格 / `#nas-realtime-wrapper` 底距共用 20→14→10px）；设置弹窗补 `h3` 与 `.settings-hint` 间距（去掉负 margin）；天气摘要增补图标 / 体感 / 湿度条 / 更新时间，最近通知改为最近 4 条列表；主资源版本号 `?v=20261227p3b`。
+- 实测反馈修正（2026-12-27，NAS 卡片紧凑化）：`#nas-grid-container` 网格改为 `repeat(3, minmax(0, 1fr))` 一行三指标（≤480 隐藏瓦片图标、字号/间距再收紧）；卡片容器 padding 15px 20px → 10px 14px 12px；每张卡片 6 个指标瓦片（CPU+运行时长 / 内存 / 温度 / 存储 / 上传 / 下载，上传与下载拆为独立瓦片，避免长速率串被截断）；所有数值加 `title` 完整文本兜底；主资源版本号 `?v=20261227p3c`。
 
 
 ### 验收标准

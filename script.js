@@ -1281,17 +1281,34 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         function createNasCardHtml(dev) {
             const label = escapeHtml(deviceLabel(dev));
+            const cpuText = dev.cpu == null ? '--' : Number(dev.cpu).toFixed(1) + '%';
+            const memText = dev.mem == null ? '--' : Number(dev.mem).toFixed(1) + '%';
             const tempTile = (dev.temp != null)
-                ? `<div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-thermometer-half"></i></div><div class="nas-metric-details"><span class="nas-metric-label">温度</span><div class="nas-metric-value">${Number(dev.temp).toFixed(1)}°C</div></div></div>`
+                ? `<div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-thermometer-half"></i></div><div class="nas-metric-details"><span class="nas-metric-label">温度</span><div class="nas-metric-value" title="${Number(dev.temp).toFixed(1)}°C">${Number(dev.temp).toFixed(1)}°C</div></div></div>`
                 : '';
             const fsPct = (dev.fs && dev.fs.total > 0) ? Math.max(0, Math.min(100, (dev.fs.total - dev.fs.avail) / dev.fs.total * 100)) : null;
             const fsTile = (fsPct != null)
-                ? `<div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-hdd"></i></div><div class="nas-metric-details"><span class="nas-metric-label">存储</span><div class="nas-metric-value">${fsPct.toFixed(1)}%</div></div></div>`
+                ? `<div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-hdd"></i></div><div class="nas-metric-details"><span class="nas-metric-label">存储</span><div class="nas-metric-value" title="${fsPct.toFixed(1)}%">${fsPct.toFixed(1)}%</div></div></div>`
                 : '';
             const uptimeText = nas_formatUptime(dev.bootTime, dev.ts || Math.floor(Date.now() / 1000));
-            const uptimeLine = uptimeText ? `<div class="nas-metric-subvalue">已运行 ${uptimeText}</div>` : '';
+            const uptimeLine = uptimeText ? `<div class="nas-metric-subvalue" title="已运行 ${uptimeText}">运行 ${uptimeText}</div>` : '';
             const staleBadge = dev.stale ? ' <span class="nas-card-stale-badge">数据延迟</span>' : '';
-            return `<div class="nas-card-container${dev.stale ? ' nas-card-stale' : ''}" data-device="${escapeHtml(dev.device_id||'')}" data-url="${escapeHtml(dev.url||'')}"> <div class="nas-card-header"><span class="nas-card-title">${label}</span><span class="nas-card-updated">${dev.ts?('更新: '+new Date(dev.ts*1000).toLocaleTimeString()):'等待数据...'}${staleBadge}</span></div> <div class="nas-card-grid"> <div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-microchip"></i></div><div class="nas-metric-details"><span class="nas-metric-label">CPU</span><div class="nas-metric-value">${dev.cpu==null?'--':Number(dev.cpu).toFixed(1)+'%'}</div>${uptimeLine}</div></div> <div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-memory"></i></div><div class="nas-metric-details"><span class="nas-metric-label">内存</span><div class="nas-metric-value">${dev.mem==null?'--':Number(dev.mem).toFixed(1)+'%'}</div></div></div> ${tempTile} ${fsTile} <div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-exchange-alt"></i></div><div class="nas-metric-details"><span class="nas-metric-label">上传/下载</span><div class="nas-metric-value small-font">${nas_formatSpeed(dev.up||0)} / ${nas_formatSpeed(dev.down||0)}</div></div></div> </div> </div>`;
+            const upText = nas_formatSpeed(dev.up || 0);
+            const downText = nas_formatSpeed(dev.down || 0);
+            return `<div class="nas-card-container${dev.stale ? ' nas-card-stale' : ''}" data-device="${escapeHtml(dev.device_id||'')}" data-url="${escapeHtml(dev.url||'')}">
+  <div class="nas-card-header">
+    <span class="nas-card-title">${label}</span>
+    <span class="nas-card-updated">${dev.ts ? ('更新: ' + new Date(dev.ts*1000).toLocaleTimeString()) : '等待数据...'}${staleBadge}</span>
+  </div>
+  <div class="nas-card-grid">
+    <div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-microchip"></i></div><div class="nas-metric-details"><span class="nas-metric-label">CPU</span><div class="nas-metric-value" title="${cpuText}">${cpuText}</div>${uptimeLine}</div></div>
+    <div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-memory"></i></div><div class="nas-metric-details"><span class="nas-metric-label">内存</span><div class="nas-metric-value" title="${memText}">${memText}</div></div></div>
+    ${tempTile}
+    ${fsTile}
+    <div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-arrow-up"></i></div><div class="nas-metric-details"><span class="nas-metric-label">上传</span><div class="nas-metric-value small-font" title="${upText}">${upText}</div></div></div>
+    <div class="nas-metric-card"><div class="nas-metric-icon"><i class="fas fa-arrow-down"></i></div><div class="nas-metric-details"><span class="nas-metric-label">下载</span><div class="nas-metric-value small-font" title="${downText}">${downText}</div></div></div>
+  </div>
+</div>`;
         }
         function renderRealtimeCards() {
             const container = document.getElementById('nas-grid-container');
