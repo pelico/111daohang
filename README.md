@@ -1,0 +1,143 @@
+# 111daohang · 个人导航中心
+
+> Valar Morghulis —— 自用的 Cloudflare 全栈门户：导航、NAS 监控、家庭消息、天气与聊天室。
+
+本仓库同时是一份**改造中的项目**：线上功能完整可用，后续按 [docs/ROADMAP.md](docs/ROADMAP.md) 分阶段做规范化改造（安全加固、写入配额优化、KV→D1 收敛、前端外壳与插件化）。改造原则是**每一步都可独立部署、独立回滚，不破坏现有 6 个功能**。
+
+---
+
+## 现状总览
+
+- **形态**：纯静态前端（无框架、无构建）+ Cloudflare Pages Functions + 一个定时 Worker。
+- **功能标签（6 个）**：常用网站 / 聊天室 / 精灵语音 / 服务监控 / 我的通知 / 天气仪表盘。
+- **运行时**：Cloudflare Pages（静态 + Functions）、Workers（cron）、D1（历史）、KV（设备表与实时快照）。
+
+### 架构
+
+```mermaid
+flowchart LR
+  B[浏览器 Portal<br/>index.html + script.js] -->|同源 /api/nas/*<br/>/api/dingtalk| P[Cloudflare Pages<br/>静态站 + Functions]
+  B -->|iframe| C[yychat-chat<br/>公共 EMQX MQTT]
+  B -->|iframe| T[tmjlchat.html<br/>精灵语音 / 家庭传声筒]
+  P -->|查历史 / 读写| D[(D1: samples · devices)]
+  P -->|设备表 · 实时快照| K[(KV)]
+  P -->|Webhook| DING[钉钉机器人]
+  W[Worker ingest<br/>cron */10] -->|HTTP 调 /api/nas/probe| P
+  W -->|写采样| D
+  W -->|写状态| K
+  B -->|HTTPS| EXT[外部自建 API<br/>通知 jy-api · 监控 up-api<br/>天气 tq-api · tm-api · metrics 源]
+```
+
+### 模块与文件
+
+| 模块 | 位置 | 说明 |
+|---|---|---|
+| 主面板 | `index.html` `script.js` `style.css` `_headers` | 6 个标签页；`script.js` 单闭包 995 行，含工具函数、轮询、图表、设置弹窗 |
+| NAS 同源接口 | `functions/api/nas/*.js` `functions/_lib/parse.js` | `index` `probe` `realtime` `history` `register` `unregister`；`probe` 只读、不写库 |
+| 采集 Worker | `worker/ingest/src/index.js` `wrangler.toml` | 每 10 分钟经 Pages `probe` 取数，BigInt 差分算速率，写 D1 + KV，带节流与 30 天清理 |
+| 钉钉代理 | `functions/api/dingtalk.js` | 四层去重后转发钉钉 webhook（`DINGTALK_WEBHOOK`） |
+| 聊天室 | `yychat-chat/index.html` `sw.js` | 公共 MQTT 通道、画板、表情、Web Notification；调用同源 `/api/dingtalk` |
+| 精灵语音 / 传声筒 | `tmjlchat.html` | 调 `https://tm-api.111312.xyz`（后端不在本仓库） |
+| 外部服务 | — | `jy-api` 通知、`up-api` 监控聚合、`tq-api` 天气、`tm-api` 传声筒、各 metrics 源 |
+
+> 历史遗留：`yychat-chat/functions/api/dingtalk.js` 是根 `functions/` 的重复副本，**Pages 只识别根目录 `functions/`**，该副本计划在 P0 删除。
+
+---
+
+## 平台确认：全部可在 Cloudflare Pages 免费档实现
+
+- 静态资源与 Functions（根目录 `functions/` 文件路由）随同一次 Pages 部署**原子发布**，前后端同版本上线。
+- D1 / KV 绑定、Cache API（`caches.default`）、加密环境变量均在 Pages 免费档可用。
+- 定时任务（cron）继续由独立 Worker 承担 —— Pages Functions 不提供 Cron Triggers。
+- 前端插件化用**原生 ES Module + manifest + hash 路由**即可，无需 SPA 框架、无需付费套餐、无需额外服务；hash 文件名等构建能力为可选项。
+- 结论：**不需要更换宿主平台**；本路线图没有引入任何付费依赖。
+
+---
+
+## 部署与配置
+
+### Pages（主站与接口）
+
+- 构建命令：留空；输出目录：`/`（仓库根目录）。
+- 绑定：D1 `DB`、KV `KV`（P2 后 KV 将移除）。
+- 环境变量（在 Pages → 项目 → Settings → Environment variables 配置）：
+
+| 变量 | 现状 | 说明 |
+|---|---|---|
+| `DINGTALK_WEBHOOK` | 已使用 | 钉钉机器人 webhook 地址 |
+| `SITE_API_TOKEN` | 规划（P0） | 接口访问令牌，仅经环境变量注入 |
+| `ALLOWED_METRICS_HOSTS` | 规划（P0） | 允许登记的 metrics 主机白名单（逗号分隔） |
+
+### Worker（`worker/ingest`）
+
+- 部署：`cd worker/ingest && wrangler deploy`
+- 绑定：D1 `DB`、KV `KV`；变量：`METRICS_URL`（默认/保底源）、`PROBE_URL`
+- 定时：`crons = ["*/10 * * * *"]`（P1 调整为 `*/30`）
+- 健康检查：`GET <worker>/health`（最近一轮采集状态）
+
+### 本地开发
+
+```bash
+# 主站 + Functions（需要 Pages 项目绑定的 D1/KV，本地用 --d1/--kv 指定或先创建本地库）
+wrangler pages dev . --d1=DB --kv=KV
+
+# 手动触发 Worker 定时逻辑
+cd worker/ingest && wrangler dev --test-scheduled
+curl "http://localhost:8787/cdn-cgi/handler/scheduled"
+```
+
+> `package.json`、`migrations/`、`.dev.vars.example` 随 P0 补齐，见路线图。
+
+---
+
+## 配额预算（Workers Free）
+
+免费档限额（全账号共享，UTC 0 点重置）：**KV** 1,000 writes/day、1,000 deletes/day、100,000 reads/day；**D1** 100,000 rows written/day、5,000,000 rows read/day、5 GB 存储。D1 按**行**计费：每条 INSERT/UPDATE/DELETE 各算一次，每个二级索引再加一行。
+
+| 阶段 | KV 写入/天（4 台设备） | D1 行写入/天 | 说明 |
+|---|---|---|---|
+| 现状（10 分钟采样） | ~580（58%） | ~1,700–2,900（2–3%） | KV 是瓶颈；D1 每轮重复 upsert `devices`、`OR REPLACE`、清理删除、索引 |
+| P1 后（30 分钟采样 + 砍写放大） | ~190（19%） | ~400（0.4%） | 不改 schema、前端无感 |
+| P2 后（热状态迁 D1） | **0** | ~580（0.6%） | KV 留给其他项目；D1 余量 >99% |
+
+**写入纪律**：`probe` 永远只读；所有写只发生在 cron 或用户显式操作；新增功能必须在 manifest / 评审中声明写预算。
+
+---
+
+## 已知风险（待路线图处理）
+
+- `POST /api/nas/register|unregister`、`GET /api/nas/probe` 无鉴权，`register` 可登记任意 URL（SSRF 面）→ **P0**
+- `POST /api/dingtalk` 无鉴权、`CORS: *`，可被任意调用刷钉钉 → **P0**
+- `tmjlchat.html` 密码存 `localStorage`、`/clear` 无鉴权、`/history` 明文轮询 → **P5**（需连同 `tm-api` 后端）
+- 聊天室基于公共 MQTT broker、主题可猜、无鉴权 → **P5**
+- D1 建表 SQL 不在仓库、wrangler.toml 硬编码 D1/KV id → **P0/P2**
+- 重复代码：`parse.js` 两份、`dingtalk.js` 两份（已有行为差异）→ **P0/P4**
+
+---
+
+## 改造路线图摘要
+
+| 阶段 | 主题 | 线上行为变化 | 风险 | 状态 |
+|---|---|---|---|---|
+| P0 | 安全止血 + 工程基线 | 仅接口鉴权（前端同批发布） | 低 | 待开始 |
+| P1 | 写入配额优化（不动 schema） | 无（仅采集频率与写入节流） | 低 | 待开始 |
+| P2 | KV → D1 单一事实源 | 无（设备增删更及时） | 中 | 待开始 |
+| P3 | 前端外壳：路由 / 侧栏 / 工作台 / 移动端 | 有（布局升级） | 中 | 待开始 |
+| P4 | 插件化与代码拆分（manifest / shared / 路由语义化） | 无 | 低 | 待开始 |
+| P5 | 功能域合并与安全深化（消息中心、聊天鉴权、设置中心） | 有 | 中高 | 待开始 |
+| P6 | 质量闭环（CI、测试、可观测、备份） | 无 | 低 | 待开始 |
+
+完整的任务清单、验收标准、风险与回滚预案见 **[docs/ROADMAP.md](docs/ROADMAP.md)**。
+
+---
+
+## 改造守则（生产级）
+
+1. **一次只做一件事**：每个 PR 单一主题，改动范围写清楚，附验证步骤与回滚方式。
+2. **先预览再生产**：Pages 每次部署先生成预览地址，按冒烟清单验证后再升生产；Worker 变更先跑 `--dry-run`。
+3. **发布可原子、回滚有退路**：Pages 在 Dashboard 回滚上一版本；Worker 用 `wrangler rollback`；涉及数据的变更必须保留旧路径/旧存储直至观察期结束。
+4. **数据变更走扩展-迁移-收缩**：先建新表/新键 → 双写或双读 → 校验一致 → 切读 → 观察 ≥7 天 → 才删旧。
+5. **不删生产数据**：清理旧 KV 键改用删命名空间，不做逐 key 删除（删除同样计入 KV 配额）。
+6. **配额红线**：任何阶段不得让 KV 写入超过 30%（为其他项目留量）；D1 写入控制在 1% 以内。
+7. **密钥与配置**：一律走环境变量/secret；仓库只留 `.example`。
+8. **接口兼容**：对外接口变更保留旧路径别名至少一个版本，或前后端同批发布并在 README 记录。
