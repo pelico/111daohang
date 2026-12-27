@@ -15,6 +15,35 @@ export function methodNotAllowed(allow) {
 	return json({ ok: false, error: 'method_not_allowed' }, 405, { Allow: allow });
 }
 
+// 边缘缓存（P2-3）：仅 GET 且 200 响应写 caches.default，替代 KV cacheTtl。
+// 约定：鉴权必须在调用前完成（命中缓存不会经过业务逻辑）；业务异常响应不缓存。
+// 缓存 key 为完整 URL（含 query）；调用方用短 TTL（如 20s）保证设备增删及时可见。
+export async function edgeCached(ctx, request, ttlSeconds, produce) {
+	const cache = typeof caches !== 'undefined' && caches && caches.default ? caches.default : null;
+	if (!cache || !ctx || typeof ctx.waitUntil !== 'function' || request.method !== 'GET') {
+		return produce();
+	}
+	const key = new Request(request.url, { method: 'GET' });
+	try {
+		const hit = await cache.match(key);
+		if (hit) return hit;
+	} catch (e) { /* 缓存读取异常按未命中处理 */ }
+
+	const res = await produce();
+	if (!res || res.status !== 200) return res;
+
+	try {
+		const headers = new Headers(res.headers);
+		headers.set('Cache-Control', `public, max-age=${ttlSeconds}`);
+		const body = await res.arrayBuffer();
+		const cacheable = new Response(body, { status: res.status, statusText: res.statusText, headers });
+		ctx.waitUntil(cache.put(key, cacheable.clone()).catch(() => {}));
+		return cacheable;
+	} catch (e) {
+		return res;
+	}
+}
+
 // 仅当 Origin 在 ALLOWED_ORIGINS 白名单内才回 CORS 头；未配置白名单时不回 ACAO（跨域被浏览器拦截，同源不受影响）
 export function corsHeaders(request, env) {
 	const origin = request.headers.get('origin');

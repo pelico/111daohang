@@ -1,6 +1,8 @@
 // Pages Function: POST /api/nas/unregister -> 停止抓取某个设备（仅移除注册与实时状态，不清历史）
+// P2：从 D1 device_registry + device_live 删除（迁移期 KV 旁路同步删除）
 import { json } from '../../_lib/http.js';
 import { checkAuth } from '../../_lib/auth.js';
+import { listRegistry, unregisterDevice } from '../../_lib/store.js';
 
 export async function onRequestPost(ctx) {
 	const env = ctx.env;
@@ -18,20 +20,11 @@ export async function onRequestPost(ctx) {
 		return json({ ok: false, error: 'device_id_required', message: '设备标识不合法' }, 400);
 	}
 
-	await env.KV.delete(`dev:meta:${deviceId}`);
-	await env.KV.delete(`dev:last:${deviceId}`);
-	await env.KV.delete(`dev:prev:${deviceId}`);
-	// 合并后的新 key（含 lastSnapshot），不删会残留数据且被 realtime 继续读到
-	await env.KV.delete(`dev:state:${deviceId}`);
+	const rows = await listRegistry(env);
+	const existed = rows.some(r => r.id === deviceId);
+	await unregisterDevice(env, deviceId);
 
-	const ids = (await env.KV.get('device:list', 'json')) || [];
-	const list = Array.isArray(ids) ? ids.filter(x => typeof x === 'string') : [];
-	const next = list.filter(x => x !== deviceId);
-	if (next.length !== list.length) {
-		await env.KV.put('device:list', JSON.stringify(next));
-	}
-
-	return json({ ok: true, device_id: deviceId, removed: list.length - next.length });
+	return json({ ok: true, device_id: deviceId, removed: existed ? 1 : 0 });
 }
 
 export async function onRequestGet() {

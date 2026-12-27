@@ -82,6 +82,9 @@ export const ERROR_TEXT = {
 	too_many_devices: '设备数量已达上限，请先删除不用的设备',
 	invalid_json: '请求格式不正确',
 	device_not_found: '设备不存在',
+	storage_unavailable: '存储暂不可用，请稍后重试',
+	admin_token_required: '请先配置 SITE_API_TOKEN 再执行该操作',
+	migration_required: '请先执行数据库迁移（migrations/0002）',
 };
 
 export function errorMessage(code) {

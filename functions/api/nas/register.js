@@ -1,10 +1,12 @@
-// Pages Function: POST /api/nas/register -> 把新增的 metrics 链接登记进 KV，
-// 供 ingest Worker 抓取（设备命名规则与 Worker 内联的 deviceIdFor 保持一致）。
+// Pages Function: POST /api/nas/register -> 把新增的 metrics 链接登记进设备注册表，
+// 供 ingest Worker / probe 抓取（设备命名规则与 Worker 内联的 deviceIdFor 保持一致）。
+// P2：写 D1 device_registry（迁移期 KV 旁路双写）；读 D1 优先回退 KV。
 // 鉴权：SITE_API_TOKEN（可选，未配置时保持开放以兼容）; 校验：仅 https、禁私网/环回、可选主机白名单、设备上限。
 import { json } from '../../_lib/http.js';
 import { checkAuth } from '../../_lib/auth.js';
 import { validateMetricsUrl, errorMessage } from '../../_lib/validate.js';
 import { deviceIdFor } from '../../_lib/device-id.js';
+import { listRegistry, registerDevice } from '../../_lib/store.js';
 
 export async function onRequestPost(ctx) {
 	const env = ctx.env;
@@ -24,27 +26,23 @@ export async function onRequestPost(ctx) {
 	}
 
 	const deviceId = deviceIdFor(v.url, null);
-	const raw = (await env.KV.get('device:list', 'json')) || [];
-	const list = Array.isArray(raw) ? raw.filter(x => typeof x === 'string') : [];
+	const rows = await listRegistry(env);
 
 	// 同一 URL 已登记（任意 id）→ 幂等返回既有 id，不重复占额度
-	for (const id of list) {
-		const m = await env.KV.get(`dev:meta:${id}`, 'json');
-		if (m && m.url === v.url) {
-			return json({ ok: true, device_id: id, url: v.url, existed: true });
-		}
+	const existing = rows.find(r => r.url === v.url);
+	if (existing) {
+		return json({ ok: true, device_id: existing.id, url: v.url, existed: true });
 	}
 
 	const maxRaw = parseInt(env.MAX_DEVICES || '10', 10);
 	const maxDevices = Number.isFinite(maxRaw) && maxRaw > 0 ? maxRaw : 10;
-	if (!list.includes(deviceId) && list.length >= maxDevices) {
+	if (!rows.some(r => r.id === deviceId) && rows.length >= maxDevices) {
 		return json({ ok: false, error: 'too_many_devices', message: errorMessage('too_many_devices') }, 409);
 	}
 
-	await env.KV.put(`dev:meta:${deviceId}`, JSON.stringify({ id: deviceId, url: v.url, added: nowSec() }));
-	if (!list.includes(deviceId)) {
-		list.push(deviceId);
-		await env.KV.put('device:list', JSON.stringify(list));
+	const d1ok = await registerDevice(env, deviceId, v.url);
+	if (!d1ok && !env.KV) {
+		return json({ ok: false, error: 'storage_unavailable', message: errorMessage('storage_unavailable') }, 503);
 	}
 	return json({ ok: true, device_id: deviceId, url: v.url });
 }
@@ -52,5 +50,3 @@ export async function onRequestPost(ctx) {
 export async function onRequestGet() {
 	return json({ ok: false, error: 'method_not_allowed' }, 405, { Allow: 'POST' });
 }
-
-function nowSec() { return Math.floor(Date.now() / 1000); }

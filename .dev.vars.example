@@ -17,3 +17,10 @@ MAX_DEVICES=10
 
 # 允许跨域调用 /api/dingtalk 的来源（逗号分隔，如 https://example.com）；同源调用无需配置
 ALLOWED_ORIGINS=
+
+# P2 双写窗口开关：0 = 关闭 Worker/Functions 对 KV 的全部旁路写入（KV 写入归零，D1 为唯一事实源）
+# 观察期（≥7 天）内保持默认（不配置或 1）以保留回退能力；切到 0 前先确认 D1 backfill 校验通过
+KV_DUAL_WRITE=1
+
+# Worker 连续采集失败告警 webhook（可选；在 Worker secret 配置；钉钉机器人地址同 DINGTALK_WEBHOOK）
+# ALERT_WEBHOOK=https://oapi.dingtalk.com/robot/send?access_token=xxx

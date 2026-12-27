@@ -5,6 +5,7 @@
 import { parseVmMetrics } from '../../_lib/parse.js';
 import { json } from '../../_lib/http.js';
 import { checkAuth } from '../../_lib/auth.js';
+import { listRegistry } from '../../_lib/store.js';
 
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // node_exporter 文本通常几十 KB，2MB 足够
@@ -31,13 +32,9 @@ export async function onRequestGet(ctx) {
 	const denied = checkAuth(ctx.request, env, { allowIngest: true });
 	if (denied) return denied;
 
-	// cacheTtl: 边缘缓存 60s，前端 5s 轮询时不再每次打到 KV（KV 读计数骤降）
-	const ids = (await env.KV.get('device:list', { type: 'json', cacheTtl: 60 })) || [];
-	const list = Array.isArray(ids) ? ids.filter(x => typeof x === 'string') : [];
-	const metas = await Promise.all(list.map(id => env.KV.get(`dev:meta:${id}`, { type: 'json', cacheTtl: 60 })));
-	const sources = list
-		.map((id, i) => ({ id, url: metas[i] && metas[i].url }))
-		.filter(s => s.url);
+	// P2：设备清单来自 D1 device_registry（无表/无数据回退 KV）；只读不写
+	const rows = await listRegistry(env);
+	const sources = rows.map(r => ({ id: r.id, url: r.url })).filter(s => s.url);
 
 	const nowMs = Date.now();
 	const devices = await Promise.all(sources.map(async s => {

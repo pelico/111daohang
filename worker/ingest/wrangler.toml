@@ -12,8 +12,9 @@ METRICS_URL = "https://wkyapi.111312.xyz/metrics"
 PROBE_URL = "https://111daohang.pages.dev/api/nas/probe"
 
 # 采样频率（P1-1）：30 分钟一次，KV 写入从 ~58% 降到 ~20%；趋势图精度足够
+# 每日清理（P2-4）：UTC 03:00 执行 dailyCleanup（30 天滚动删除 + ingest_runs 裁剪 + 清理水位）
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["*/30 * * * *", "0 3 * * *"]
 
 # D1：历史采样
 [[d1_databases]]
