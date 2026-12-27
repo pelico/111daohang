@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS device_live (
   written_at INTEGER NOT NULL,
   cleanup_at INTEGER NOT NULL DEFAULT 0
 );
--- 采集运行记录：替代 KV ingest:last_status（仅状态变化/心跳时写）
+-- 采集运行记录：替代 KV ingest:last_status（每轮写 1 行，约 48 行/天；仅在 D1 不可用时才回退按节流写 KV）
 CREATE TABLE IF NOT EXISTS ingest_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts INTEGER NOT NULL,
@@ -165,13 +165,13 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
   3. `KV_DUAL_WRITE=0` 关闭 KV 双写；
   4. 观察 ≥7 天一致后移除 KV 绑定（删命名空间，不逐 key 删除）——**待部署后观察**。
 - [x] **P2-3 边缘缓存**：`/api/nas/index`、`/api/nas/realtime` 经 `edgeCached()`（`caches.default`，仅缓存 200，TTL 20s，鉴权在缓存前），替代 KV `cacheTtl`。
-- [x] **P2-4 清理与保留**：每日清理集中到 `0 3 * * *` Cron（`dailyCleanup`：30 天 `samples` 删除 + `ingest_runs` 裁剪到最近 200 条 + `settings.last_cleanup`）；Worker `*/30` 仍做 30 分钟采样。
+- [x] **P2-4 清理与保留**：`dailyCleanup`（30 天 `samples` 删除 + `ingest_runs` 裁剪到最近 200 条 + `settings.last_cleanup`）在 UTC 03:00 的 `*/30` 轮次内联执行（免费档账号级 cron 上限 5 条；代码同时兼容独立 `0 3 * * *` 触发器，但默认部署只配 `*/30` 一条）；`*/30` 每轮照常采样。
 - [ ] **P2-5 校准**：上线后 Dashboard 复核写入量（目标：KV 写 ≈0；D1 行写 ≤600/天；D1 读在 5M/天 的 5% 以内）。
 
 ### 部署顺序（上线必读）
 1. 导出备份：`npm run db:export` 或 `wrangler d1 export nas-history --remote --output backups/nas-history-<时间>.sql`
 2. 应用迁移：`npm run db:migrate`（`wrangler d1 migrations apply nas-history --remote`）
-3. 部署 Worker（`cd worker/ingest && wrangler deploy`，crons 变为 `*/30` + `0 3`）；如需告警，配置 Worker secret `ALERT_WEBHOOK`
+3. 部署 Worker（`cd worker/ingest && wrangler deploy`，`crons = ["*/30 * * * *"]`，每日清理内联在 UTC 03:00 轮次）；如需告警，配置 Worker secret `ALERT_WEBHOOK`
 4. 部署 Pages（提交 main 自动部署，或 `npm run deploy`）；配置 Pages 环境变量 `SITE_API_TOKEN` / `INGEST_TOKEN` / `ALLOWED_METRICS_HOSTS` / `MAX_DEVICES` / `ALLOWED_ORIGINS`
 5. 回填校验：`curl -X POST https://111daohang.pages.dev/api/admin/backfill -H "Authorization: Bearer <SITE_API_TOKEN>"` → 期望 `ok:true`、`missing_registry:[]`、`missing_live:[]`
 6. 健康检查：`curl https://111daohang.pages.dev/api/health` → `ok:true`，`ingest.source:"d1"`、`registry.source:"d1"`

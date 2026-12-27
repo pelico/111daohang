@@ -173,7 +173,9 @@ async function fetchSource(url, signal) {
 
 export default {
 	async scheduled(event, env, ctx) {
-		// P2-4：每日清理单独 Cron 分发（UTC 03:00），与 30 分钟采样错峰
+		// P2-4：每日清理（UTC 03:00）
+		// 免费档账号级 cron 触发器上限 5 条，默认只配一条 */30；UTC 03:00 的轮次内联执行 dailyCleanup 后再继续采样。
+		// 若另配了独立的 0 3 * * * 触发器（event.cron === DAILY_CRON）则单独执行后直接返回，不跑采样。
 		if (event && event.cron === DAILY_CRON) {
 			try {
 				await dailyCleanup(env);
@@ -182,6 +184,16 @@ export default {
 			}
 			ctx.waitUntil(Promise.resolve());
 			return;
+		}
+		if (event && event.cron === '*/30 * * * *') {
+			const slot = new Date(Number(event.scheduledTime) || Date.now());
+			if (slot.getUTCHours() === 3 && slot.getUTCMinutes() === 0) {
+				try {
+					await dailyCleanup(env);
+				} catch (e) {
+					console.error('dailyCleanup failed', e);
+				}
+			}
 		}
 		const started = Date.now();
 		const results = [];
@@ -234,38 +246,40 @@ export default {
 				console.error('ingest batch failed', e);
 			}
 		}
-		// ④ 状态写入节流（P2）：状态变化立即写；持续失败最多 30 分钟记一次；成功每 6 小时心跳
-		// D1 ingest_runs 为单一事实源（无表时忽略）；KV 双写窗口内保留 ingest:last_status 作回退
+		// ④ 状态记录（P2）：D1 ingest_runs 每轮写 1 行（48 行/天，配额可忽略），保证 /api/health 反映最新一轮；
+		// KV ingest:last_status 仅在 D1 不可用（未迁移 / 写入失败）+ 双写窗口内按节流回退写入
 		const errors = results.filter(r => !r.ok);
 		const nowSec = Math.floor(started / 1000);
 		const ok = errors.length === 0;
-		let shouldWriteStatus = false;
-		let prevStatus = null;
-		try { prevStatus = await readLastRun(env); } catch (e) { prevStatus = null; }
-		const prevTs = prevStatus && prevStatus.ts ? Number(prevStatus.ts) : 0;
-		if (!prevStatus || !prevTs) {
-			shouldWriteStatus = true;
-			prevStatus = null;
-		} else {
-			const prevHadError = Array.isArray(prevStatus.results) && prevStatus.results.some(r => !r.ok);
-			const nowHadError = errors.length > 0;
-			const age = nowSec - prevTs;
-			if (prevHadError !== nowHadError) shouldWriteStatus = true;
-			else if (nowHadError && age >= 1800) shouldWriteStatus = true;
-			else if (!nowHadError && age >= 6 * 3600) shouldWriteStatus = true;
-		}
-		if (shouldWriteStatus) {
-			const durationMs = Date.now() - started;
-			if (env.DB) {
-				try {
-					await env.DB.prepare(
-						'INSERT INTO ingest_runs (ts, ok, duration_ms, results_json) VALUES (?, ?, ?, ?)'
-					).bind(nowSec, ok ? 1 : 0, durationMs, JSON.stringify(results)).run();
-				} catch (e) {
-					if (!/no such table/i.test(String((e && e.message) || ''))) console.error('ingest_runs 写入失败', e);
-				}
+		const durationMs = Date.now() - started;
+
+		let d1ok = false;
+		if (env.DB) {
+			try {
+				await env.DB.prepare(
+					'INSERT INTO ingest_runs (ts, ok, duration_ms, results_json) VALUES (?, ?, ?, ?)'
+				).bind(nowSec, ok ? 1 : 0, durationMs, JSON.stringify(results)).run();
+				d1ok = true;
+			} catch (e) {
+				if (!/no such table/i.test(String((e && e.message) || ''))) console.error('ingest_runs 写入失败', e);
 			}
-			if (env.KV && env.KV_DUAL_WRITE !== '0') {
+		}
+		if (!d1ok && env.KV && env.KV_DUAL_WRITE !== '0') {
+			let shouldWriteStatus = false;
+			let prevStatus = null;
+			try { prevStatus = await readLastRun(env); } catch (e) { prevStatus = null; }
+			const prevTs = prevStatus && prevStatus.ts ? Number(prevStatus.ts) : 0;
+			if (!prevStatus || !prevTs) {
+				shouldWriteStatus = true;
+			} else {
+				const prevHadError = Array.isArray(prevStatus.results) && prevStatus.results.some(r => !r.ok);
+				const nowHadError = errors.length > 0;
+				const age = nowSec - prevTs;
+				if (prevHadError !== nowHadError) shouldWriteStatus = true;
+				else if (nowHadError && age >= 1800) shouldWriteStatus = true;
+				else if (!nowHadError && age >= 6 * 3600) shouldWriteStatus = true;
+			}
+			if (shouldWriteStatus) {
 				try {
 					await env.KV.put('ingest:last_status', JSON.stringify({ ts: nowSec, durationMs, results }));
 				} catch (e) {

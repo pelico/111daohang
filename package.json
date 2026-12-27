@@ -10,7 +10,8 @@
     "dev": "wrangler pages dev . --d1=DB --kv=KV",
     "deploy": "wrangler pages deploy .",
     "deploy:worker": "cd worker/ingest && wrangler deploy",
-    "db:migrate": "wrangler d1 migrations apply nas-history --remote",
+    "db:migrate": "wrangler d1 migrations apply DB --remote -c worker/ingest/wrangler.toml",
+    "db:backup": "wrangler d1 export DB --remote -c worker/ingest/wrangler.toml --output backups/nas-history-$(date +%Y%m%d-%H%M).sql",
     "db:export": "node scripts/export-d1.mjs"
   },
   "engines": {

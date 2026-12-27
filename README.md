@@ -35,7 +35,7 @@ flowchart LR
 | 主面板 | `index.html` `script.js` `style.css` `_headers` | 6 个标签页；`script.js` 单闭包，含工具函数、轮询、图表、设置弹窗（接口令牌注入） |
 | NAS 同源接口 | `functions/api/nas/*.js` `functions/_lib/{parse,auth,validate,http,store}.js` | `index` `probe` `realtime` `history` `register` `unregister`；`probe` 只读、不写库；P2 起读 D1 优先、回退 KV，`index`/`realtime` 边缘缓存 20s |
 | 管理与健康检查 | `functions/api/health.js` `functions/api/admin/backfill.js` | `GET /api/health` 公开聚合健康；`POST /api/admin/backfill` 一次性 KV→D1 回填（需 `SITE_API_TOKEN`） |
-| 采集 Worker | `worker/ingest/src/index.js` `wrangler.toml` | 每 30 分钟经 Pages `probe` 取数，BigInt 差分算速率；写 D1（samples/devices + P2 表）并保留 KV 双写窗口；每日 03:00 Cron 清理与 `ingest_runs` 裁剪；可选 `ALERT_WEBHOOK` 失败告警（1 小时防抖） |
+| 采集 Worker | `worker/ingest/src/index.js` `wrangler.toml` | 每 30 分钟经 Pages `probe` 取数，BigInt 差分算速率；写 D1（samples/devices + P2 表）并保留 KV 双写窗口；在 UTC 03:00 的 30 分钟轮次内联执行清理与 `ingest_runs` 裁剪（免费档账号级 cron 上限 5 条，只配一条 cron）；可选 `ALERT_WEBHOOK` 失败告警（1 小时防抖） |
 | 钉钉代理 | `functions/api/dingtalk.js` | 四层去重后转发钉钉 webhook（`DINGTALK_WEBHOOK`） |
 | 聊天室 | `yychat-chat/index.html` `sw.js` | 公共 MQTT 通道、画板、表情、Web Notification；调用同源 `/api/dingtalk` |
 | 精灵语音 / 传声筒 | `tmjlchat.html` | 调 `https://tm-api.111312.xyz`（后端不在本仓库） |
@@ -76,14 +76,14 @@ flowchart LR
 - 部署：`cd worker/ingest && wrangler deploy`
 - 绑定：D1 `DB`、KV `KV`；变量：`METRICS_URL`（默认/保底源）、`PROBE_URL`、`KV_DUAL_WRITE`（可选，`0` 关闭 KV 旁路）
 - Secret：`INGEST_TOKEN`（与 Pages 同值）、`ALERT_WEBHOOK`（可选，连续失败告警 webhook，1 小时防抖）
-- 定时：`crons = ["*/30 * * * *", "0 3 * * *"]`（30 分钟采样 + UTC 03:00 每日清理/裁剪）
+- 定时：`crons = ["*/30 * * * *"]`（30 分钟采样；UTC 03:00 的轮次先内联执行每日清理/裁剪再采样。免费档每账号最多 5 条 cron 触发器，不能为清理再加第二条）
 - 健康检查：`GET <worker>/health`（最近一轮采集状态，D1 `ingest_runs` 优先回退 KV）
 
 ### P2 上线步骤（KV → D1）
 
 ```bash
-# 1. 备份 D1
-wrangler d1 export nas-history --remote --output backups/nas-history-$(date +%Y%m%d-%H%M).sql
+# 1. 备份 D1（等价于 `npm run db:backup`）
+wrangler d1 export DB --remote -c worker/ingest/wrangler.toml --output backups/nas-history-$(date +%Y%m%d-%H%M).sql
 # 2. 应用 P2 迁移（新增 device_registry / device_live / ingest_runs / settings）
 npm run db:migrate
 # 3. 部署 Worker（新 cron 与 D1 写入）
