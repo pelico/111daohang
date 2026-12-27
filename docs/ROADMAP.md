@@ -210,6 +210,7 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 - P3-6 边界：`core.css` 与 `modules.css` 拆分完成、`style.css` 删除；`page-header` / `empty` / `loading` 骨架已统一，`toolbar` / `error` 尚无独立组件，随 P4 模块拆分补齐。
 - 回滚开关：`?legacy=1`、`localStorage['app.legacyTabs']='1'` 或 `window.LEGACY_TABS=1` → `html.legacy-tabs`，恢复「单列 + 换行标签栏 + 全局 NAS 卡片」旧布局（不含 `home` / `more` 两个新路由，均映射到 `#/links`）。
 - 单测：`tests/manifest.test.js` 覆盖 `parseHash` / `resolveRoute` / 注册表字段与唯一性 / 分组与底栏自洽 / `index.html` 关键 id 与资源版本号。
+- 实测反馈修正（2026-12-27）：侧栏收起时隐藏 `.nav-item-label`（此前文字被裁切）；工作台统一间距变量 `--gap-card`（NAS 卡片网格 / 工作区网格 / `#nas-realtime-wrapper` 底距共用 20→14→10px）；设置弹窗补 `h3` 与 `.settings-hint` 间距（去掉负 margin）；天气摘要增补图标 / 体感 / 湿度条 / 更新时间，最近通知改为最近 4 条列表；主资源版本号 `?v=20261227p3b`。
 
 
 ### 验收标准

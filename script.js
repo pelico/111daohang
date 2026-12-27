@@ -214,6 +214,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 a.href = p.route;
                 a.dataset.route = p.id;
                 a.title = p.title;
+                a.setAttribute('aria-label', p.title);
                 a.appendChild(iconEl(p.icon));
                 a.appendChild(el('span', 'nav-item-label', p.title));
                 section.appendChild(a);
@@ -571,20 +572,68 @@ document.addEventListener('DOMContentLoaded', function() {
         })();
         return homeWeatherInflight;
     }
+    // 天气文案 → Font Awesome 图标（仅用于工作台摘要的视觉提示）
+    function weatherIcon(text) {
+        const s = String(text || '');
+        if (/雷/.test(s)) return 'fas fa-bolt';
+        if (/雪|冰|冻/.test(s)) return 'fas fa-snowflake';
+        if (/雨/.test(s)) return 'fas fa-cloud-rain';
+        if (/雾|霾|沙|尘/.test(s)) return 'fas fa-smog';
+        if (/阴/.test(s)) return 'fas fa-cloud';
+        if (/云/.test(s)) return 'fas fa-cloud-sun';
+        if (/晴/.test(s)) return 'fas fa-sun';
+        return 'fas fa-cloud-sun';
+    }
     function renderHomeWeather(data) {
         const box = document.getElementById('home-weather');
         if (!box) return;
         const latest = (data && Array.isArray(data.latest)) ? data.latest : [];
         box.innerHTML = '';
         if (!latest.length) { box.appendChild(el('p', 'ws-empty', '暂无天气数据')); return; }
+        const list = el('div', 'ws-weather-list');
         latest.slice(0, 2).forEach(c => {
             const row = el('div', 'ws-weather-row');
-            row.appendChild(el('span', 'ws-weather-city', c.city_name || ''));
-            row.appendChild(el('span', 'ws-weather-text', c.weather_text || ''));
-            row.appendChild(el('strong', 'ws-weather-temp', c.temperature != null ? `${c.temperature}°C` : '--'));
-            row.appendChild(el('span', 'ws-meta', c.humidity != null ? `湿度 ${c.humidity}%` : ''));
-            box.appendChild(row);
+            const icon = el('span', 'ws-weather-icon');
+            icon.appendChild(iconEl(weatherIcon(c.weather_text)));
+            row.appendChild(icon);
+
+            const info = el('div', 'ws-weather-info');
+            const line = el('div', 'ws-weather-line');
+            line.appendChild(el('span', 'ws-weather-city', c.city_name || ''));
+            line.appendChild(el('span', 'ws-weather-text', c.weather_text || ''));
+            line.appendChild(el('strong', 'ws-weather-temp', c.temperature != null ? `${c.temperature}°C` : '--'));
+            info.appendChild(line);
+
+            const sub = [];
+            if (c.feels_like != null) sub.push(`体感 ${c.feels_like}°C`);
+            if (c.humidity != null) sub.push(`湿度 ${c.humidity}%`);
+            if (sub.length) info.appendChild(el('div', 'ws-weather-sub', sub.join(' · ')));
+
+            if (c.humidity != null && !isNaN(Number(c.humidity))) {
+                const humid = el('div', 'ws-humid');
+                humid.appendChild(el('span', '', '湿度'));
+                const bar = el('span', 'ws-humid-bar');
+                const fill = el('span');
+                fill.style.width = Math.max(0, Math.min(100, Number(c.humidity))) + '%';
+                bar.appendChild(fill);
+                humid.appendChild(bar);
+                info.appendChild(humid);
+            }
+
+            row.appendChild(info);
+            list.appendChild(row);
         });
+        box.appendChild(list);
+
+        const times = latest
+            .map(c => (c && c.observation_time ? new Date(c.observation_time).getTime() : 0))
+            .filter(t => t > 0);
+        if (times.length) {
+            const t = new Date(Math.max.apply(null, times));
+            if (!isNaN(t.getTime())) {
+                box.appendChild(el('div', 'ws-weather-foot', '更新于 ' + t.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })));
+            }
+        }
     }
     function renderHomeNotifications(list, isError) {
         const box = document.getElementById('home-notifications');
@@ -593,19 +642,25 @@ document.addEventListener('DOMContentLoaded', function() {
         if (isError) { box.appendChild(el('p', 'ws-empty', '通知服务暂不可用')); return; }
         const items = Array.isArray(list) ? list : [];
         if (!items.length) { box.appendChild(el('p', 'ws-empty', '暂无通知')); return; }
-        const latest = items.reduce((a, b) => {
+        const sorted = items.slice().sort((a, b) => {
             const tb = new Date((b && b.timestamp) || 0).getTime() || 0;
             const ta = new Date((a && a.timestamp) || 0).getTime() || 0;
-            return tb > ta ? b : a;
-        }, items[0]);
-        box.appendChild(el('p', 'ws-notify-count', `共 ${items.length} 条通知`));
-        box.appendChild(el('p', 'ws-notify-latest', (latest && latest.content) || ''));
-        if (latest && latest.timestamp) {
-            const t = new Date(latest.timestamp);
-            if (!isNaN(t.getTime())) {
-                box.appendChild(el('time', 'ws-meta', t.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })));
+            return tb - ta;
+        });
+        const recent = sorted.slice(0, 4);
+        box.appendChild(el('p', 'ws-notify-count', `共 ${items.length} 条通知` + (items.length > recent.length ? ` · 显示最近 ${recent.length} 条` : '')));
+        const listEl = el('div', 'ws-notify-list');
+        recent.forEach(item => {
+            const row = el('div', 'ws-notify-item');
+            const text = String((item && item.content) || '').trim() || '（空通知）';
+            row.appendChild(el('span', 'ws-notify-content', text));
+            const ts = item && item.timestamp ? new Date(item.timestamp) : null;
+            if (ts && !isNaN(ts.getTime())) {
+                row.appendChild(el('time', 'ws-notify-time', ts.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })));
             }
-        }
+            listEl.appendChild(row);
+        });
+        box.appendChild(listEl);
     }
 
     // --- 3. 我的通知功能 ---
