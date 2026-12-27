@@ -320,15 +320,17 @@ async function ingestOne(url, env, nowMs) {
 	}, env, nowMs);
 }
 
-// 统一入库逻辑：直连抓取与 Pages probe 取数共用
+// 统一入库逻辑：直连抓取与 Pages probe 取数共用（P1：降写放大）
 async function ingestMetrics(d, env, nowMs) {
 	const { deviceId, url } = d;
 	const nowSec = Math.floor(nowMs / 1000);
-	// 节流快照的最小间隔（秒）：Cron 10min × 4 轮 = 40min
-	const SNAPSHOT_THROTTLE = 4 * 600;
+	// 状态写入节流（秒）：略小于 cron 周期（30min），既保证每轮都更新 prev/快照，又防止手动触发重复写
+	const STATE_WRITE_INTERVAL = 1200;
+	// 单设备 30 天滚动清理节流（秒）：标记存 state 内，不额外占 KV 写
+	const CLEANUP_INTERVAL = 6 * 3600;
 
-	// ①② 合并 key：dev:state:${id} 同时存计数器基准 prev + 实时快照 lastSnapshot
-	// 读取本次 state（含计数器基准），兼容旧 key 自动迁移；KV 异常时降级为无基准（速率为 0，仍写 D1）
+	// 合并 key：dev:state:${id} 同时存计数器基准 prev + 实时快照 lastSnapshot
+	// 兼容旧 key 自动迁移；KV 异常时降级为无基准（速率为 0，仍写 D1）
 	let state = {};
 	try {
 		state = (await env.KV.get(`dev:state:${deviceId}`, { type: 'json', cacheTtl: 60 })) || {};
@@ -361,29 +363,40 @@ async function ingestMetrics(d, env, nowMs) {
 	const memPct = clampPct(d.memPct);
 	const tempC = sanitizeTemp(d.temp);
 
-	// 写 D1 历史（UPSERT，主键 device_id+ts）
-	await env.DB.prepare(
-		`INSERT OR REPLACE INTO samples (device_id, ts, cpu, mem, up_bps, down_bps, temp)
+	// ① samples：普通 INSERT OR IGNORE（主键 device_id+ts 冲突即忽略）
+	//    替代 INSERT OR REPLACE，避免重试时「删旧行 + 插新行」双计
+	const sampleStmt = env.DB.prepare(
+		`INSERT OR IGNORE INTO samples (device_id, ts, cpu, mem, up_bps, down_bps, temp)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`
-	)
-		.bind(deviceId, nowSec,
-			cpuPct == null ? null : round(cpuPct, 1),
-			memPct,
-			round(upBps), round(downBps),
-			tempC)
-		.run();
+	).bind(deviceId, nowSec,
+		cpuPct == null ? null : round(cpuPct, 1),
+		memPct,
+		round(upBps), round(downBps),
+		tempC);
 
-	// 登记设备表（自动发现 / 换域名识别同一台）
-	await env.DB.prepare(
+	// ② devices：条件 upsert —— 仅 url/hostname 变化或 last_seen 超过 24h 才更新，稳定态 ≤1 行/设备/天
+	const deviceStmt = env.DB.prepare(
 		`INSERT INTO devices (device_id, url, hostname, first_seen, last_seen)
 		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT(device_id) DO UPDATE SET
-		   url = excluded.url, hostname = COALESCE(excluded.hostname, devices.hostname), last_seen = excluded.last_seen`
-	)
-		.bind(deviceId, url, d.hostname || null, nowSec, nowSec)
-		.run();
+		   url = excluded.url,
+		   hostname = COALESCE(excluded.hostname, devices.hostname),
+		   last_seen = excluded.last_seen
+		 WHERE devices.url IS NOT excluded.url
+		    OR (excluded.hostname IS NOT NULL AND devices.hostname IS NOT excluded.hostname)
+		    OR excluded.last_seen - devices.last_seen >= 86400`
+	).bind(deviceId, url, d.hostname || null, nowSec, nowSec);
 
-	// 登记设备列表 + 元数据（KV，前端 index/realtime 读 device:list 和 dev:meta）
+	// ③ 30 天滚动清理：按 device_id + ts 走主键范围删除（不再全表按 ts 扫），每设备 6h 一次
+	const expiredBefore = nowSec - RETENTION_DAYS * 86400;
+	const needCleanup = nowSec - (Number(state.cleanupAt) || 0) >= CLEANUP_INTERVAL;
+	const stmts = [sampleStmt, deviceStmt];
+	if (needCleanup) {
+		stmts.push(env.DB.prepare('DELETE FROM samples WHERE device_id = ? AND ts < ?').bind(deviceId, expiredBefore));
+	}
+	await env.DB.batch(stmts);
+
+	// KV 设备表/元数据：仅内容变化时才写
 	// KV 写失败（配额/429）不应影响本轮 D1 采集结果
 	try {
 		await addToDeviceList(env, deviceId, url);
@@ -391,16 +404,14 @@ async function ingestMetrics(d, env, nowMs) {
 		console.error(`ingest[${deviceId}]: 设备列表写入失败`, e);
 	}
 
-	// 保存本次 state（prev 必写；lastSnapshot ③节流：距上次不足 40min 保留旧值，前端实时性由 probe.js 直抓保障）
+	// ④ state：prev 必写；lastSnapshot 随每轮更新（后台标签页兜底快照新鲜度 ≤ 采样周期）
 	const newPrev = {
 		ts: nowSec,
 		bootTime: d.bootTime || 0,
 		net: { recv: String(d.net.recv), sent: String(d.net.sent) },
 		cpu: { total: String(d.cpu.total), idle: String(d.cpu.idle) },
 	};
-	const lastSnap = state.lastSnapshot || { ts: 0 };
-	const snapFresh = nowSec - (lastSnap.ts || 0) >= SNAPSHOT_THROTTLE;
-	const newSnap = snapFresh ? {
+	const newSnap = {
 		device_id: deviceId, url, ts: nowSec,
 		bootTime: d.bootTime || 0,
 		cpu: cpuPct == null ? null : round(cpuPct, 1),
@@ -408,25 +419,19 @@ async function ingestMetrics(d, env, nowMs) {
 		up: round(upBps), down: round(downBps),
 		temp: tempC,
 		fs: d.fs && d.fs.total > 0 ? { total: Math.round(d.fs.total), avail: Math.round(d.fs.avail) } : null,
-	} : lastSnap;
-
-	// ② 写入节流：KV 免费层 put 上限 1000/天，cron 5min × 4 台 = 1152 已超额
-	// 间隔内跳过写入；下一轮读到的 prev 更旧，dtSec 变大但算出的仍是准确平均速率
-	const STATE_WRITE_INTERVAL = 600;
+	};
 	if (nowSec - (state.writtenAt || 0) >= STATE_WRITE_INTERVAL) {
 		try {
 			await env.KV.put(`dev:state:${deviceId}`, JSON.stringify({
 				prev: newPrev,
 				lastSnapshot: newSnap,
 				writtenAt: nowSec,
+				cleanupAt: needCleanup ? nowSec : (state.cleanupAt || 0),
 			}));
 		} catch (e) {
 			console.error(`ingest[${deviceId}]: state 写入失败`, e);
 		}
 	}
-
-	// 写前兜底滚动删除（与 Cron 双保险；见下方 dailyCleanup）
-	await maybeCleanup(env, nowSec);
 }
 
 // 生成稳定的设备标识：优先复用寄存器里已登记的 id（保证前后台一致），否则用真实主机名，泛化时用链接 host 主标签
@@ -503,17 +508,6 @@ async function addToDeviceList(env, deviceId, url) {
 		list.push(deviceId);
 		await env.KV.put('device:list', JSON.stringify(list));
 	}
-}
-
-// 滚动清理：带节流（每 6 小时最多一次），避免每 60s 都跑 DELETE。崩溃/重启由 Cron 与 dailyCleanup 兜底
-async function maybeCleanup(env, nowSec) {
-	try {
-		const last = parseInt(await env.KV.get('ingest:last_cleanup', 'text') || '0', 10);
-		if (nowSec - last < 6 * 3600) return;
-		const deadline = nowSec - RETENTION_DAYS * 86400;
-		await env.DB.prepare('DELETE FROM samples WHERE ts < ?').bind(deadline).run();
-		await env.KV.put('ingest:last_cleanup', String(nowSec));
-	} catch (e) { /* 忽略，下次再试 */ }
 }
 
 // 每日滚动清理（供 Cron 单独调度，或手动执行）

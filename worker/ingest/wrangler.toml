@@ -11,9 +11,9 @@ METRICS_URL = "https://wkyapi.111312.xyz/metrics"
 # Pages 侧 probe 接口：Worker 直连 metrics 会被源站 403，改走 Pages 出口取数
 PROBE_URL = "https://111daohang.pages.dev/api/nas/probe"
 
-# 每 10 分钟触发一次采样（降低免费额度消耗，趋势图精度足够）
+# 采样频率（P1-1）：30 分钟一次，KV 写入从 ~58% 降到 ~20%；趋势图精度足够
 [triggers]
-crons = ["*/10 * * * *"]
+crons = ["*/30 * * * *"]
 
 # D1：历史采样
 [[d1_databases]]
