@@ -193,13 +193,24 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 **目标**：从“单列 + 6 个平铺标签 + 全局 NAS 卡片”升级为“外壳 + hash 路由 + 分组导航 + 工作台首页 + 统一页面骨架”，视觉风格（青蓝渐变 + 白卡）保持。
 
 ### 任务（按风险从低到高）
-- [ ] **P3-1 hash 路由**：`#/home`、`#/links`、`#/monitor`、`#/weather`、`#/notifications`、`#/chat`、`#/voice`、`#/settings`；刷新保留、可回退、可深链；无 hash 时默认 `#/home`。
-- [ ] **P3-2 壳适配层（先不动视觉）**：`handleTabs` 改由路由 + 模块注册表驱动；标签栏横向滚动不换行、活动项 `scrollIntoView`；`tabLastLoaded` / `iframeTabsLoaded` / `iframeTabSources` 收进注册表；补 `role="tab"` / `aria-selected` / 键盘左右切换。
-- [ ] **P3-3 结构升级**：桌面 ≥1024 左侧可折叠侧栏（240px ↔ 64px），分组 工作台 / 服务 / 消息 / 工具 / 设置；工作台首页 = 卡片网格（NAS 实时概览、天气摘要、未读通知、快捷链接）；`#nas-realtime-wrapper` 从 `.tabs` 前移入工作台；`initNasModule` 的轮询随激活/可见性启停。
-- [ ] **P3-4 移动端**：底部导航（4 主入口 + 更多）或横向滚动顶栏（二选一，按 360/375/390/414 宽验收）；单列内容；安全区 `env(safe-area-inset-*)`。
-- [ ] **P3-5 iframe 模块**：去壳中壳；高度以 `100dvh - header` 计算替代 `75vh`；或聊天/语音改为独立整页路由，门户只留入口卡；`postMessage` 协议（ready / theme / notify / badge / resize / open-tab）。
-- [ ] **P3-6 样式与规范**：`style.css` 拆 `core.css`（tokens、布局、tabs）+ 模块 css；统一 `page-header / toolbar / empty / loading / error` 骨架；不引入 CSS 框架。
-- [ ] **P3-7 注册表**：`plugins/manifest.js` 字段定稿：`{ id, title, icon, group, order, route, layout: 'module' | 'page' | 'frame', entry?, frame?, css?, settingsSchema?, writesPerDay? }`。
+- [x] **P3-1 hash 路由**：`#/home`、`#/links`、`#/monitor`、`#/weather`、`#/notifications`、`#/chat`、`#/voice`、`#/settings`；刷新保留、可回退、可深链；无 hash 时默认 `#/home`。
+- [x] **P3-2 壳适配层（先不动视觉）**：`handleTabs` 改由路由 + 模块注册表驱动；标签栏横向滚动不换行、活动项 `scrollIntoView`；`tabLastLoaded` 收敛为按 `entry` 记录、`iframeTabsLoaded` / `iframeTabSources` 合并为 `lazyLoadFrame` 的 `dataset` 标记；补 `role="tab"` / `aria-selected` / 键盘左右切换。
+- [x] **P3-3 结构升级**：桌面 ≥1024 左侧可折叠侧栏（240px ↔ 64px），分组 工作台 / 服务 / 消息 / 工具 / 设置；工作台首页 = 卡片网格（NAS 实时概览、天气摘要、未读通知、快捷链接）；`#nas-realtime-wrapper` 从 `.tabs` 前移入工作台；`initNasModule` 的轮询随激活/可见性启停。
+- [x] **P3-4 移动端**：底部导航（4 主入口 + 更多）或横向滚动顶栏（二选一，按 360/375/390/414 宽验收）；单列内容；安全区 `env(safe-area-inset-*)`。
+- [x] **P3-5 iframe 模块**：去壳中壳；高度以 `100dvh - header` 计算替代 `75vh`；或聊天/语音改为独立整页路由，门户只留入口卡；`postMessage` 协议（ready / theme / notify / badge / resize / open-tab）。
+- [x] **P3-6 样式与规范**：`style.css` 拆 `core.css`（tokens、布局、tabs）+ 模块 css；统一 `page-header / toolbar / empty / loading / error` 骨架；不引入 CSS 框架。
+- [x] **P3-7 注册表**：`plugins/manifest.js` 字段定稿：`{ id, title, icon, group, order, route, layout: 'module' | 'page' | 'frame', entry?, frame?, css?, settingsSchema?, writesPerDay? }`。
+
+### 落地说明（P3 实际实现）
+- 新增 `core/route.js`（纯函数 `parseHash` / `resolveRoute`，可被 node 直接 import 做单测）与 `plugins/manifest.js`（`APP_PLUGINS` / `APP_GROUPS` / `APP_MOBILE_NAV`）；侧栏、标签栏、底栏、更多页、路由表全部由注册表生成。
+- 三套导航断点：≥1024 左侧可折叠侧栏（状态存 `localStorage['app.sidebarCollapsed']`）；768–1023 顶部横向滚动标签栏（`role="tab"` + 左右/Home/End 键盘）；≤767 底部 4 主入口 + `#/more` 网格，`env(safe-area-inset-bottom)` 适配。
+- 路由：`history.replaceState` 同步 hash（避免每条路由堆积历史），`localStorage['app.lastRoute']` 记住上次访问；无效 hash 回落 `#/home`；设置以 `#/settings` 弹层实现，关闭后回到进入前的路由。
+- 轮询：`nasModule.setActive()` 只在工作台激活且 `document.hidden === false` 时每 5s 探针，离开即停；`initMonitoring` / `fetchNotifications` / `fetchWeatherData` 增加 in-flight 去重，工作台与模块共用同一次请求。
+- P3-5 边界：本轮只落地**外壳侧**协议（仅接受同源 iframe、按 `e.source` 匹配）：`app:ready` 撤加载遮罩、`app:open-tab`（`/^[a-z0-9_-]{1,32}$/i` + 存在性校验）切路由、`app:resize`（320–2000px）；`theme` / `notify` / `badge` 与 iframe 子页改造留到 P4/P5。
+- P3-6 边界：`core.css` 与 `modules.css` 拆分完成、`style.css` 删除；`page-header` / `empty` / `loading` 骨架已统一，`toolbar` / `error` 尚无独立组件，随 P4 模块拆分补齐。
+- 回滚开关：`?legacy=1`、`localStorage['app.legacyTabs']='1'` 或 `window.LEGACY_TABS=1` → `html.legacy-tabs`，恢复「单列 + 换行标签栏 + 全局 NAS 卡片」旧布局（不含 `home` / `more` 两个新路由，均映射到 `#/links`）。
+- 单测：`tests/manifest.test.js` 覆盖 `parseHash` / `resolveRoute` / 注册表字段与唯一性 / 分组与底栏自洽 / `index.html` 关键 id 与资源版本号。
+
 
 ### 验收标准
 - 6 个功能逐项与现状一致；桌面 + 移动端（真机或 DevTools）无横向溢出、无遮挡；刷新/返回/深链正确。

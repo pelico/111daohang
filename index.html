@@ -2,40 +2,38 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Valar Morghulis - 个人导航中心</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="style.css?v=4b2d6e9">
+    <link rel="stylesheet" href="css/core.css?v=20261227p3">
+    <link rel="stylesheet" href="css/modules.css?v=20261227p3">
     <script src="https://fastly.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
     <script src="https://fastly.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
 </head>
 <body>
-    <!-- 设置图标 -->
-    <div class="settings-icon" id="settings-icon">
-        <i class="fas fa-cog"></i>
-    </div>
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
 
-    <!-- 设置弹窗 -->
-    <div class="settings-modal-overlay" id="settings-modal-overlay" style="display: none;">
+    <!-- 设置弹窗（#/settings 路由或顶栏设置按钮打开；内容沿用 P0-P2 的 DOM id） -->
+    <div class="settings-modal-overlay" id="settings-modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
         <div class="settings-modal">
             <div class="settings-modal-header">
-                <h2>NAS 监控设置</h2>
-                <button class="close-button" id="settings-close-button">&times;</button>
+                <h2 id="settings-modal-title">NAS 监控设置</h2>
+                <button class="close-button" id="settings-close-button" type="button" aria-label="关闭设置">&times;</button>
             </div>
             <div class="settings-modal-content">
                 <p>在这里添加或删除您的 Node Exporter metrics 地址。</p>
                 <div class="add-nas-form">
                     <input type="url" id="new-nas-url" placeholder="例如: https://my-nas.example.com/metrics" required>
-                    <button id="add-nas-button">添加</button>
+                    <button id="add-nas-button" type="button">添加</button>
                 </div>
                 <h3>接口访问令牌（可选）:</h3>
                 <p class="settings-hint">服务端配置了 <code>SITE_API_TOKEN</code> 后，需在此填写相同令牌才能增删设备；未配置可留空。</p>
                 <div class="add-nas-form">
                     <input type="password" id="api-token-input" placeholder="未启用鉴权可留空" autocomplete="off">
-                    <button id="save-token-button">保存令牌</button>
+                    <button id="save-token-button" type="button">保存令牌</button>
                 </div>
                 <h3>当前监控列表:</h3>
                 <div class="nas-url-list" id="nas-url-list">
@@ -45,140 +43,208 @@
         </div>
     </div>
 
-    <div class="container">
-        <!-- 顶部信息栏 -->
-        <div class="top-bar">
-             <div class="time-info">
-                <div class="time" id="current-time">00:00:00</div>
-                <div class="date" id="current-date">2026年1月1日 星期一</div>
+    <div class="app-shell">
+        <!-- 左侧导航（桌面 ≥1024；可折叠 240↔64） -->
+        <aside class="sidebar" id="sidebar" aria-label="侧栏导航">
+            <div class="sidebar-brand">
+                <span class="brand-mark" aria-hidden="true"><i class="fas fa-compass"></i></span>
+                <span class="brand-text">
+                    <strong>Valar Morghulis</strong>
+                    <small>个人导航中心</small>
+                </span>
+                <button class="sidebar-toggle" id="sidebar-toggle" type="button" aria-label="收起侧栏" aria-expanded="true" title="收起侧栏">
+                    <i class="fas fa-angles-left" aria-hidden="true"></i>
+                </button>
             </div>
-            <div class="search-container">
-                <form class="search-box" action="https://www.baidu.com/s" method="get" target="_blank">
-                    <input type="text" name="wd" placeholder="百度一下..." required>
-                    <button type="submit"><i class="fas fa-search"></i></button>
-                </form>
-            </div>
-        </div>
-        
-        <!-- 主标题 -->
-        <div class="main-title">
-            <p>Valar Morghulis</p>
-        </div>
+            <nav class="sidebar-nav" id="sidebar-nav" aria-label="功能导航"><!-- 由 plugins/manifest.js 生成 --></nav>
+        </aside>
 
-        <!-- 【已修正】NAS 实时状态监控模块 -->
-        <div id="nas-realtime-wrapper">
-            <div id="nas-grid-container" class="nas-header-grid">
-                <!-- 实时 NAS 监控卡片将由 JS 动态生成 -->
-            </div>
-        </div>
-        
-        <!-- 选项卡切换 -->
-        <div class="tabs">
-            <button class="tab-button active" data-tab="tab-links"><i class="fas fa-star"></i> 常用网站</button>
-            <button class="tab-button" data-tab="tab-chat"><i class="fas fa-comments"></i> 聊天室</button>
-            <button class="tab-button" data-tab="tab-voice"><i class="fas fa-microphone"></i> 精灵语音</button>
-            <button class="tab-button" data-tab="tab-monitoring"><i class="fas fa-heartbeat"></i> 服务监控</button>
-            <button class="tab-button" data-tab="tab-notifications"><i class="fas fa-bell"></i> 我的通知</button>
-            <button class="tab-button" data-tab="tab-weather"><i class="fas fa-cloud-sun"></i> 天气仪表盘</button>
-        </div>
+        <div class="shell-main">
+            <!-- 顶部信息栏 -->
+            <header class="top-bar">
+                <div class="time-info">
+                    <div class="time" id="current-time">00:00:00</div>
+                    <div class="date" id="current-date">2026年1月1日 星期一</div>
+                </div>
+                <div class="search-container">
+                    <form class="search-box" action="https://www.baidu.com/s" method="get" target="_blank" rel="noopener">
+                        <input type="text" name="wd" placeholder="百度一下..." aria-label="百度搜索" required>
+                        <button type="submit" aria-label="搜索"><i class="fas fa-search" aria-hidden="true"></i></button>
+                    </form>
+                </div>
+                <button class="settings-icon" id="settings-icon" type="button" aria-label="打开设置" title="设置">
+                    <i class="fas fa-cog" aria-hidden="true"></i>
+                </button>
+            </header>
 
-        <!-- 选项卡内容区域 -->
-        <div class="tab-content active" id="tab-links">
-             <div class="nav-grid">
-                <div class="nav-category">
-                    <div class="category-title"><i class="fas fa-heart"></i><h2>玩客云</h2></div>
-                    <div class="nav-links">
-                        <a href="https://wky.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> Casaos</a>
-                        <a href="https://wkyp.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> 网盘-wky</a>
-                        <a href="https://mm.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-question-circle"></i> Memos笔记</a>
-                        <a href="https://lt.111312.xyz/" target="_blank" class="nav-link"><i class="fab fa-weibo"></i> Vocechat</a>
-                        <a href="https://sync.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> Syncthing</a>
-                        <a href="https://emby.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> Emby</a>
-                        <a href="https://cs.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> Snapdrop</a>
-                        <a href="https://wtao.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> Taosync</a>
-                        <a href="https://wm3u.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> M3u8dl</a>
-                        <a href="https://dd2.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> DD2</a>
-                        <a href="https://gtf.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> Gotify</a>
+            <!-- 旧布局兜底（LEGACY_TABS=1）时显示的主标题 -->
+            <div class="main-title">
+                <p>Valar Morghulis</p>
+            </div>
+
+            <main id="main-content" class="content" tabindex="-1">
+                <!-- 标签栏（平板 768–1023 与 LEGACY_TABS 兜底时显示；桌面用侧栏、手机用底栏） -->
+                <div class="tabs" id="tabs" role="tablist" aria-label="功能切换"></div>
+
+                <!-- 工作台（#/home）：NAS 实时概览 + 天气摘要 / 最近通知 / 快捷链接 -->
+                <section id="view-home" class="route-view view-home" aria-labelledby="home-title">
+                    <header class="page-header">
+                        <div>
+                            <h1 class="page-title" id="home-title">工作台</h1>
+                            <p class="page-subtitle" id="home-greeting">欢迎回来</p>
+                        </div>
+                    </header>
+
+                    <!-- NAS 实时状态监控（P3-3：从标签栏上方移入工作台） -->
+                    <div id="nas-realtime-wrapper">
+                        <div id="nas-grid-container" class="nas-header-grid">
+                            <!-- 实时 NAS 监控卡片将由 JS 动态生成 -->
+                        </div>
                     </div>
-                </div>
-                <div class="nav-category">
-                    <div class="category-title"><i class="fas fa-star"></i><h2>时光坞</h2></div>
-                    <div class="nav-links">
-                        <a href="https://web.sgwbox.com/home" target="_blank" class="nav-link"><i class="fab fa-chrome"></i> 时光坞</a>
-                        <a href="https://sgw.111312.xyz/#/" target="_blank" class="nav-link"><i class="fab fa-stack-overflow"></i> 网盘-sgw</a>
-                        <a href="https://ql.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-question-circle"></i> 青龙</a>
-                        <a href="https://n8n.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-question-circle"></i> N8N</a>
-                        <a href="https://otp.111312.xyz/" target="_blank" class="nav-link"><i class="fab fa-github"></i> OTP</a>
-                        <a href="https://m3u.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> M3u8dl</a>
-                        <a href="https://tao.111312.xyz/#/home" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> Taosync</a>
+
+                    <div class="workspace-grid">
+                        <section class="ws-card" aria-labelledby="ws-weather-title">
+                            <header class="ws-card-head">
+                                <h2 id="ws-weather-title"><i class="fas fa-cloud-sun" aria-hidden="true"></i>天气摘要</h2>
+                                <a class="ws-card-link" href="#/weather">天气详情 →</a>
+                            </header>
+                            <div class="ws-card-body" id="home-weather"><p class="ws-placeholder">加载中…</p></div>
+                        </section>
+
+                        <section class="ws-card" aria-labelledby="ws-notify-title">
+                            <header class="ws-card-head">
+                                <h2 id="ws-notify-title"><i class="fas fa-bell" aria-hidden="true"></i>最近通知</h2>
+                                <a class="ws-card-link" href="#/notifications">查看全部 →</a>
+                            </header>
+                            <div class="ws-card-body" id="home-notifications"><p class="ws-placeholder">加载中…</p></div>
+                        </section>
+
+                        <section class="ws-card" aria-labelledby="ws-links-title">
+                            <header class="ws-card-head">
+                                <h2 id="ws-links-title"><i class="fas fa-link" aria-hidden="true"></i>快捷链接</h2>
+                                <a class="ws-card-link" href="#/links">常用网站 →</a>
+                            </header>
+                            <div class="ws-card-body" id="home-quick-links"></div>
+                        </section>
                     </div>
-                </div>
-                <div class="nav-category">
-                    <div class="category-title"><i class="fas fa-heart"></i><h2>常用网站</h2></div>
-                    <div class="nav-links">
-                        <a href="https://tv.111312.xyz/" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> 在线影视-cf</a>
-                        <a href="https://dash.cloudflare.com/7dcad7e5c925385adde3ce2a3f5bb271/home/domains" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> Cloudflare</a>
-                        <a href="https://d8u4-my.sharepoint.com/my" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> Onedrive</a>
-                        <a href="https://dashboard.cpolar.com/status" target="_blank" class="nav-link"><i class="fas fa-play-circle"></i> cpolar</a>
-                        
+                </section>
+
+                <!-- 更多（移动端底部导航的「更多」，#/more） -->
+                <section id="view-more" class="route-view view-more" aria-labelledby="more-title">
+                    <header class="page-header">
+                        <div>
+                            <h1 class="page-title" id="more-title">更多</h1>
+                            <p class="page-subtitle">全部功能入口</p>
+                        </div>
+                    </header>
+                    <div class="more-grid" id="more-grid"><!-- 由 JS 按注册表生成 --></div>
+                </section>
+
+                <!-- 模块视图：全部由路由控制显隐（.route-view.active） -->
+                <div class="module-views">
+                    <section class="tab-content route-view" id="tab-links" role="tabpanel" aria-label="常用网站">
+                        <div class="nav-grid">
+                            <div class="nav-category">
+                                <div class="category-title"><i class="fas fa-heart"></i><h2>玩客云</h2></div>
+                                <div class="nav-links">
+                                    <a href="https://wky.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> Casaos</a>
+                                    <a href="https://wkyp.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> 网盘-wky</a>
+                                    <a href="https://mm.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-question-circle"></i> Memos笔记</a>
+                                    <a href="https://lt.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fab fa-weibo"></i> Vocechat</a>
+                                    <a href="https://sync.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> Syncthing</a>
+                                    <a href="https://emby.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> Emby</a>
+                                    <a href="https://cs.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> Snapdrop</a>
+                                    <a href="https://wtao.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> Taosync</a>
+                                    <a href="https://wm3u.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> M3u8dl</a>
+                                    <a href="https://dd2.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> DD2</a>
+                                    <a href="https://gtf.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> Gotify</a>
+                                </div>
+                            </div>
+                            <div class="nav-category">
+                                <div class="category-title"><i class="fas fa-star"></i><h2>时光坞</h2></div>
+                                <div class="nav-links">
+                                    <a href="https://web.sgwbox.com/home" target="_blank" rel="noopener" class="nav-link"><i class="fab fa-chrome"></i> 时光坞</a>
+                                    <a href="https://sgw.111312.xyz/#/" target="_blank" rel="noopener" class="nav-link"><i class="fab fa-stack-overflow"></i> 网盘-sgw</a>
+                                    <a href="https://ql.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-question-circle"></i> 青龙</a>
+                                    <a href="https://n8n.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-question-circle"></i> N8N</a>
+                                    <a href="https://otp.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fab fa-github"></i> OTP</a>
+                                    <a href="https://m3u.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> M3u8dl</a>
+                                    <a href="https://tao.111312.xyz/#/home" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> Taosync</a>
+                                </div>
+                            </div>
+                            <div class="nav-category">
+                                <div class="category-title"><i class="fas fa-heart"></i><h2>常用网站</h2></div>
+                                <div class="nav-links">
+                                    <a href="https://tv.111312.xyz/" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> 在线影视-cf</a>
+                                    <a href="https://dash.cloudflare.com/7dcad7e5c925385adde3ce2a3f5bb271/home/domains" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> Cloudflare</a>
+                                    <a href="https://d8u4-my.sharepoint.com/my" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> Onedrive</a>
+                                    <a href="https://dashboard.cpolar.com/status" target="_blank" rel="noopener" class="nav-link"><i class="fas fa-play-circle"></i> cpolar</a>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <div class="tab-content route-view iframe-tab" id="tab-chat" role="tabpanel" aria-label="聊天室">
+                        <div class="iframe-loading" id="chat-loading">
+                            <div class="loading-spinner"></div>
+                            <p>聊天室加载中...</p>
+                        </div>
+                        <iframe id="chat-iframe" class="embedded-iframe" title="聊天室" allow="microphone; clipboard-read; clipboard-write;"></iframe>
                     </div>
-                </div>
-            </div>
-        </div>
 
-        <div class="tab-content iframe-tab" id="tab-chat">
-            <div class="iframe-loading" id="chat-loading">
-                <div class="loading-spinner"></div>
-                <p>聊天室加载中...</p>
-            </div>
-            <iframe id="chat-iframe" class="embedded-iframe" allow="microphone; clipboard-read; clipboard-write;"></iframe>
-        </div>
-
-        <div class="tab-content iframe-tab" id="tab-voice">
-            <div class="iframe-loading" id="voice-loading">
-                <div class="loading-spinner"></div>
-                <p>精灵语音加载中...</p>
-            </div>
-            <iframe id="voice-iframe" class="embedded-iframe"></iframe>
-        </div>
-        
-        <div class="tab-content" id="tab-monitoring"></div>
-
-        <div class="tab-content" id="tab-notifications">
-            <div id="notifications-container">
-                <h2 class="section-title"><i class="fas fa-bell"></i><span>我的通知和短信</span></h2>
-                <div class="nas-toolbar" style="justify-content: flex-end; margin-bottom: 15px;">
-                    <button class="btn nas-range-btn" id="refresh-notifications-btn">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
-                        刷新
-                    </button>
-                </div>
-                <div class="card">
-                    <div id="notifications-list">
-                        <div class="loading-state"><div class="loading-spinner"></div><div>加载中...</div></div>
+                    <div class="tab-content route-view iframe-tab" id="tab-voice" role="tabpanel" aria-label="精灵语音">
+                        <div class="iframe-loading" id="voice-loading">
+                            <div class="loading-spinner"></div>
+                            <p>精灵语音加载中...</p>
+                        </div>
+                        <iframe id="voice-iframe" class="embedded-iframe" title="精灵语音"></iframe>
                     </div>
-                </div>
-                <div id="notifications-status-message"></div>
-            </div>
-        </div>
 
-        <div class="tab-content" id="tab-weather">
-            <div id="weather-dashboard-container">
-                <h2 class="section-title"><i class="fas fa-cloud-sun"></i><span>天气仪表盘</span></h2>
-                <div id="weather-loading-message">
-                    <div class="loading-state"><div class="loading-spinner"></div><p>正在加载天气数据...</p></div>
+                    <div class="tab-content route-view" id="tab-monitoring" role="tabpanel" aria-label="服务监控"></div>
+
+                    <section class="tab-content route-view" id="tab-notifications" role="tabpanel" aria-label="我的通知">
+                        <div id="notifications-container">
+                            <h2 class="section-title"><i class="fas fa-bell"></i><span>我的通知和短信</span></h2>
+                            <div class="nas-toolbar" style="justify-content: flex-end; margin-bottom: 15px;">
+                                <button class="btn nas-range-btn" id="refresh-notifications-btn" type="button">
+                                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+                                    刷新
+                                </button>
+                            </div>
+                            <div class="card">
+                                <div id="notifications-list">
+                                    <div class="loading-state"><div class="loading-spinner"></div><div>加载中...</div></div>
+                                </div>
+                            </div>
+                            <div id="notifications-status-message"></div>
+                        </div>
+                    </section>
+
+                    <section class="tab-content route-view" id="tab-weather" role="tabpanel" aria-label="天气仪表盘">
+                        <div id="weather-dashboard-container">
+                            <h2 class="section-title"><i class="fas fa-cloud-sun"></i><span>天气仪表盘</span></h2>
+                            <div id="weather-loading-message">
+                                <div class="loading-state"><div class="loading-spinner"></div><p>正在加载天气数据...</p></div>
+                            </div>
+                            <div id="latest-weather-cards" style="display: none;"></div>
+                            <div id="weather-charts-container" style="display: none;"></div>
+                        </div>
+                    </section>
                 </div>
-                <div id="latest-weather-cards" style="display: none;"></div>
-                <div id="weather-charts-container" style="display: none;"></div>
-            </div>
+            </main>
+
+            <footer>
+                <p>© <span id="footer-year">2025</span> WanChuan | 让您的网络之旅更高效 | 已收录 <span id="site-count">0</span> 个优质网站</p>
+            </footer>
         </div>
-        
-        <footer>
-            <p>© <span id="footer-year">2025</span> WanChuan | 让您的网络之旅更高效 | 已收录 <span id="site-count">0</span> 个优质网站</p>
-        </footer>
     </div>
-    
-    <script src="script.js?v=9c4e7a3"></script>
+
+    <!-- 移动端底部导航（≤767px；4 个主入口 + 更多） -->
+    <nav class="mobile-nav" id="mobile-nav" aria-label="底部导航"><!-- 由 plugins/manifest.js 生成 --></nav>
+
+    <script src="core/route.js?v=20261227p3"></script>
+    <script src="plugins/manifest.js?v=20261227p3"></script>
+    <script src="script.js?v=20261227p3"></script>
     <script type="text/javascript" src="https://myhkw.cn/player/js/jquery.min.js"></script>
     <script src="https://myhkw.cn/api/player/demo" id="myhk" key="demo" m="1" au="1"></script>
 </body>

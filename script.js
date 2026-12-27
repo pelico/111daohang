@@ -99,15 +99,14 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // --- 全局变量 ---
     let monitorDataCache = [];
-    let notificationsLoaded = false;
-    let weatherLoaded = false;
-    let monitoringLoaded = false;
-    // P1-5: 每个 Tab 上次成功加载时间戳，超时自动补刷
+    // P1-5 / P3-2: 每个模块上次成功加载时间戳（key 为模块视图容器 id），超时自动补刷
     const tabLastLoaded = { 'tab-monitoring': 0, 'tab-notifications': 0, 'tab-weather': 0 };
     const TAB_STALE_MS = 10 * 60 * 1000; // 10 分钟视为过期
     // NAS 历史设备选择状态（监控页用）
     let nasSelectedDevices = [];
     let nasHistoryRange = '7d';
+    // P3: NAS 实时模块句柄（路由切换时启停轮询），由 initNasModule() 赋值
+    let nasModule = null;
 
     // --- 1. 基础功能 ---
     function updateTime() {
@@ -125,62 +124,488 @@ document.addEventListener('DOMContentLoaded', function() {
         if (yearEl) yearEl.textContent = String(new Date().getFullYear());
     }
 
-    // --- 2. 选项卡切换逻辑 ---
-    const iframeTabsLoaded = { 'tab-chat': false, 'tab-voice': false };
-    const iframeTabSources = {
-        'tab-chat': 'yychat-chat/index.html?v=3d8f1b5',
-        'tab-voice': 'tmjlchat.html?v=3d8f1b5'
-    };
-    function handleTabs() {
-        const tabButtons = document.querySelectorAll('.tab-button');
-        const tabContents = document.querySelectorAll('.tab-content');
-        tabButtons.forEach(button => {
-            button.addEventListener('click', () => {
-                tabButtons.forEach(btn => btn.classList.remove('active'));
-                tabContents.forEach(content => content.classList.remove('active'));
-                button.classList.add('active');
-                const tabId = button.getAttribute('data-tab');
-                const activeTab = document.getElementById(tabId);
-                if (activeTab) activeTab.classList.add('active');
-                // 懒加载 iframe 标签页
-                if (tabId === 'tab-chat' || tabId === 'tab-voice') {
-                    lazyLoadIframeTab(tabId);
-                }
-                // P1-5: 首次加载 或 距上次成功加载超过 10 分钟则补刷
-                const now = Date.now();
-                const isStale = now - tabLastLoaded[tabId] > TAB_STALE_MS;
-                if (tabId === 'tab-monitoring' && (!monitoringLoaded || isStale)) {
-                    initMonitoring(); monitoringLoaded = true;
-                }
-                if (tabId === 'tab-notifications' && (!notificationsLoaded || isStale)) {
-                    fetchNotifications(); notificationsLoaded = true;
-                }
-                if (tabId === 'tab-weather' && (!weatherLoaded || isStale)) {
-                    fetchWeatherData(); weatherLoaded = true;
-                }
+    // --- 2. 路由与外壳（P3：hash 路由 + 模块注册表驱动） ---
+    // 模块清单来自 plugins/manifest.js（window.APP_PLUGINS），路由解析来自 core/route.js（window.AppRoute）。
+    const PLUGINS = Array.isArray(window.APP_PLUGINS) ? window.APP_PLUGINS.slice() : [];
+    const GROUPS = Array.isArray(window.APP_GROUPS) ? window.APP_GROUPS.slice() : [];
+    const MOBILE_NAV = Array.isArray(window.APP_MOBILE_NAV) ? window.APP_MOBILE_NAV.slice() : [];
+    const ROUTE_STORAGE_KEY = 'app.lastRoute';
+    const SIDEBAR_KEY = 'app.sidebarCollapsed';
+    const LEGACY_KEY = 'app.legacyTabs';
+    const DEFAULT_PLUGIN_ID = 'home';
+    const LEGACY_FALLBACK_ID = 'links';
+
+    const pluginById = {};
+    PLUGINS.forEach(p => { if (p && p.id) pluginById[p.id] = p; });
+    const navPlugins = PLUGINS.filter(p => p && p.nav !== false).sort((a, b) => (a.order || 0) - (b.order || 0));
+
+    // 旧布局兜底开关（P3 回滚）：?legacy=1 / localStorage['app.legacyTabs']='1' / window.LEGACY_TABS=1
+    const LEGACY_TABS = (function () {
+        try {
+            if (window.LEGACY_TABS === 1 || window.LEGACY_TABS === '1') return true;
+            if (new URLSearchParams(location.search).get('legacy') === '1') return true;
+            if (localStorage.getItem(LEGACY_KEY) === '1') return true;
+        } catch (e) {}
+        return false;
+    })();
+    if (LEGACY_TABS) document.documentElement.classList.add('legacy-tabs');
+
+    const frameLoaded = {};
+    let activePlugin = null;
+    let lastNonModalRoute = null;
+
+    function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text != null) node.textContent = text;
+        return node;
+    }
+    function iconEl(iconClass) {
+        const i = document.createElement('i');
+        i.className = iconClass || 'fas fa-link';
+        i.setAttribute('aria-hidden', 'true');
+        return i;
+    }
+    function defaultRouteId() { return LEGACY_TABS ? LEGACY_FALLBACK_ID : DEFAULT_PLUGIN_ID; }
+
+    // 把 location.hash 解析为合法插件 id；未知/缺省回退默认模块；旧布局下 home/more 不可用
+    function resolveRouteId(hash) {
+        const fallback = defaultRouteId();
+        let id = fallback;
+        if (window.AppRoute && typeof window.AppRoute.resolveRoute === 'function') {
+            id = window.AppRoute.resolveRoute(hash, PLUGINS, fallback);
+        } else {
+            const raw = String(hash || '').replace(/^#\/?/, '').replace(/\/+$/, '');
+            id = pluginById[raw] ? raw : fallback;
+        }
+        if (LEGACY_TABS && (id === 'home' || id === 'more')) id = LEGACY_FALLBACK_ID;
+        return pluginById[id] ? id : (pluginById[fallback] ? fallback : DEFAULT_PLUGIN_ID);
+    }
+    function syncHashToRoute(id) {
+        const p = pluginById[id];
+        if (!p || !p.route) return;
+        if (location.hash !== p.route) {
+            try { history.replaceState(null, '', p.route); } catch (e) { location.hash = p.route; }
+        }
+    }
+    function pickBaseRouteId() {
+        if (lastNonModalRoute && pluginById[lastNonModalRoute] && pluginById[lastNonModalRoute].layout !== 'modal') return lastNonModalRoute;
+        const fallback = defaultRouteId();
+        return pluginById[fallback] ? fallback : DEFAULT_PLUGIN_ID;
+    }
+
+    // ---- 导航渲染（侧栏 / 顶部标签 / 移动底栏 / 更多页，全部由注册表生成） ----
+    function buildSidebar() {
+        const nav = document.getElementById('sidebar-nav');
+        if (!nav) return;
+        nav.innerHTML = '';
+        const seen = [];
+        const groups = GROUPS.slice();
+        navPlugins.forEach(p => { if (p.group && groups.indexOf(p.group) < 0) groups.push(p.group); });
+        groups.forEach(group => {
+            const items = navPlugins.filter(p => (p.group || '') === group);
+            if (!items.length) return;
+            const section = el('div', 'nav-group');
+            section.appendChild(el('div', 'nav-group-title', group));
+            items.forEach(p => {
+                if (seen.indexOf(p.id) >= 0) return;
+                seen.push(p.id);
+                const a = el('a', 'nav-item');
+                a.href = p.route;
+                a.dataset.route = p.id;
+                a.title = p.title;
+                a.appendChild(iconEl(p.icon));
+                a.appendChild(el('span', 'nav-item-label', p.title));
+                section.appendChild(a);
             });
+            nav.appendChild(section);
+        });
+    }
+    function buildTabs() {
+        const tabs = document.getElementById('tabs');
+        if (!tabs) return;
+        tabs.innerHTML = '';
+        const list = navPlugins.filter(p => {
+            if (p.layout === 'modal') return false;
+            if (p.id === 'more') return false;
+            if (p.id === 'home' && LEGACY_TABS) return false;
+            return true;
+        });
+        list.forEach(p => {
+            const btn = el('button', 'tab-button');
+            btn.type = 'button';
+            btn.id = 'tab-btn-' + p.id;
+            btn.dataset.route = p.id;
+            btn.setAttribute('role', 'tab');
+            btn.setAttribute('aria-selected', 'false');
+            btn.setAttribute('aria-controls', p.entry || '');
+            btn.setAttribute('tabindex', '-1');
+            btn.appendChild(iconEl(p.icon));
+            btn.appendChild(el('span', '', p.title));
+            btn.addEventListener('click', () => navigateTo(p.id));
+            tabs.appendChild(btn);
+        });
+        if (!tabs.dataset.bound) {
+            tabs.dataset.bound = '1';
+            tabs.addEventListener('keydown', (e) => {
+                const listEls = Array.prototype.slice.call(tabs.querySelectorAll('[role="tab"]'));
+                const idx = listEls.indexOf(document.activeElement);
+                if (idx < 0) return;
+                let next = -1;
+                if (e.key === 'ArrowRight') next = (idx + 1) % listEls.length;
+                else if (e.key === 'ArrowLeft') next = (idx - 1 + listEls.length) % listEls.length;
+                else if (e.key === 'Home') next = 0;
+                else if (e.key === 'End') next = listEls.length - 1;
+                if (next < 0) return;
+                e.preventDefault();
+                listEls[next].focus();
+                listEls[next].click();
+            });
+        }
+    }
+    function buildMobileNav() {
+        const nav = document.getElementById('mobile-nav');
+        if (!nav) return;
+        nav.innerHTML = '';
+        MOBILE_NAV.forEach(id => {
+            const p = pluginById[id];
+            if (!p) return;
+            const a = el('a', 'mobile-nav-item');
+            a.href = p.route;
+            a.dataset.route = p.id;
+            a.appendChild(iconEl(p.icon));
+            a.appendChild(el('span', '', p.title));
+            nav.appendChild(a);
+        });
+    }
+    function buildMoreGrid() {
+        const grid = document.getElementById('more-grid');
+        if (!grid) return;
+        grid.innerHTML = '';
+        const inMobileNav = {};
+        MOBILE_NAV.forEach(id => { inMobileNav[id] = true; });
+        navPlugins.filter(p => !inMobileNav[p.id] && p.layout !== 'page').forEach(p => {
+            const a = el('a', 'more-card');
+            a.href = p.route;
+            a.dataset.route = p.id;
+            a.appendChild(iconEl(p.icon));
+            a.appendChild(el('span', '', p.title));
+            grid.appendChild(a);
+        });
+    }
+    function buildQuickLinks() {
+        const box = document.getElementById('home-quick-links');
+        if (!box) return;
+        box.innerHTML = '';
+        // 快捷链接复用「常用网站」里现有的 .nav-link（取前 8 个），避免再维护一份链接表
+        const links = Array.prototype.slice.call(document.querySelectorAll('#tab-links .nav-link')).slice(0, 8);
+        if (!links.length) { box.appendChild(el('p', 'ws-empty', '暂无快捷链接')); return; }
+        links.forEach(src => {
+            const a = el('a', 'quick-link');
+            a.href = src.getAttribute('href') || '#';
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            const srcIcon = src.querySelector('i');
+            a.appendChild(iconEl(srcIcon ? srcIcon.className : 'fas fa-link'));
+            a.appendChild(el('span', '', (src.textContent || '').trim()));
+            box.appendChild(a);
         });
     }
 
-    function lazyLoadIframeTab(tabId) {
-        if (iframeTabsLoaded[tabId]) return;
-        const iframeId = tabId === 'tab-chat' ? 'chat-iframe' : 'voice-iframe';
-        const loadingId = tabId === 'tab-chat' ? 'chat-loading' : 'voice-loading';
-        const iframe = document.getElementById(iframeId);
-        const loading = document.getElementById(loadingId);
-        if (!iframe || !loading) return;
-        const src = iframeTabSources[tabId];
+    // ---- 侧栏折叠（桌面 ≥1024 生效；状态存 localStorage） ----
+    function updateSidebarToggle(collapsed) {
+        const btn = document.getElementById('sidebar-toggle');
+        if (!btn) return;
+        btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        btn.setAttribute('aria-label', collapsed ? '展开侧栏' : '收起侧栏');
+        btn.title = collapsed ? '展开侧栏' : '收起侧栏';
+        const icon = btn.querySelector('i');
+        if (icon) icon.className = collapsed ? 'fas fa-angles-right' : 'fas fa-angles-left';
+    }
+    function initSidebar() {
+        let collapsed = false;
+        try { collapsed = localStorage.getItem(SIDEBAR_KEY) === '1'; } catch (e) {}
+        document.documentElement.classList.toggle('sidebar-collapsed', collapsed);
+        updateSidebarToggle(collapsed);
+        const btn = document.getElementById('sidebar-toggle');
+        if (!btn) return;
+        btn.addEventListener('click', () => {
+            const next = !document.documentElement.classList.contains('sidebar-collapsed');
+            document.documentElement.classList.toggle('sidebar-collapsed', next);
+            try { next ? localStorage.setItem(SIDEBAR_KEY, '1') : localStorage.removeItem(SIDEBAR_KEY); } catch (e) {}
+            updateSidebarToggle(next);
+        });
+    }
+
+    // ---- 激活态（侧栏 / 标签 / 底栏 / 更多页统一由 data-route 同步） ----
+    function updateActiveNav(id) {
+        const nodes = document.querySelectorAll('[data-route]');
+        Array.prototype.forEach.call(nodes, node => {
+            const on = node.dataset.route === id;
+            node.classList.toggle('active', on);
+            if (node.getAttribute('role') === 'tab') {
+                node.setAttribute('aria-selected', on ? 'true' : 'false');
+                node.setAttribute('tabindex', on ? '0' : '-1');
+            } else if (on) {
+                node.setAttribute('aria-current', 'page');
+            } else {
+                node.removeAttribute('aria-current');
+            }
+        });
+        // 标签栏横向滚动时，活动项滚入可视区（P3-2）
+        const activeTab = document.querySelector('.tab-button.active');
+        if (activeTab && typeof activeTab.scrollIntoView === 'function') {
+            try { activeTab.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {}
+        }
+    }
+
+    // ---- iframe 模块懒加载（P3-2 / P3-5） ----
+    function lazyLoadFrame(plugin) {
+        if (frameLoaded[plugin.id]) return;
+        const panel = document.getElementById(plugin.entry);
+        if (!panel) return;
+        const iframe = panel.querySelector('iframe.embedded-iframe');
+        const loading = panel.querySelector('.iframe-loading');
+        if (!iframe || !plugin.frame) return;
         let done = false;
         const reveal = () => {
             if (done) return;
             done = true;
-            loading.classList.add('hidden');
-            iframeTabsLoaded[tabId] = true;
+            frameLoaded[plugin.id] = true;
+            if (loading) loading.classList.add('hidden');
+            try { iframe.removeEventListener('load', reveal); } catch (e) {}
         };
         iframe.addEventListener('load', reveal);
         iframe.addEventListener('error', reveal);
         setTimeout(reveal, 15000);
-        iframe.src = src;
+        iframe.dataset.plugin = plugin.id;
+        iframe.src = plugin.frame;
+    }
+
+    // iframe 内页面 → 外壳 的 postMessage 协议（仅接受同源 iframe）：
+    //   { type: 'app:ready' }                      → 提前撤掉加载遮罩
+    //   { type: 'app:open-tab', route: 'monitor' } → 切换外壳路由（route 为插件 id）
+    //   { type: 'app:resize', height: 900 }        → 调整 iframe 高度（320–2000px）
+    window.addEventListener('message', (e) => {
+        if (e.origin !== location.origin) return;
+        const msg = e.data;
+        if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+        const frames = document.querySelectorAll('.tab-content.iframe-tab iframe.embedded-iframe');
+        let sourceFrame = null;
+        Array.prototype.forEach.call(frames, f => { if (f.contentWindow === e.source) sourceFrame = f; });
+        if (!sourceFrame) return;
+        if (msg.type === 'app:ready') {
+            const loading = sourceFrame.closest('.tab-content') && sourceFrame.closest('.tab-content').querySelector('.iframe-loading');
+            if (loading) loading.classList.add('hidden');
+            if (sourceFrame.dataset.plugin) frameLoaded[sourceFrame.dataset.plugin] = true;
+        } else if (msg.type === 'app:open-tab' && typeof msg.route === 'string' && /^[a-z0-9_-]{1,32}$/i.test(msg.route) && pluginById[msg.route]) {
+            navigateTo(msg.route);
+        } else if (msg.type === 'app:resize') {
+            const h = Number(msg.height);
+            if (isFinite(h) && h >= 320 && h <= 2000) sourceFrame.style.height = h + 'px';
+        }
+    });
+
+    // ---- 路由生命周期 ----
+    function runPluginLifecycle(plugin) {
+        if (!plugin) return;
+        if (nasModule) nasModule.setActive(LEGACY_TABS || plugin.id === 'home');
+        if (plugin.id === 'home') {
+            updateHomeGreeting();
+            loadHomeSummaries();
+            return;
+        }
+        if (plugin.layout === 'frame') { lazyLoadFrame(plugin); return; }
+        if (plugin.layout === 'modal' || plugin.id === 'more' || !plugin.entry) return;
+        const stale = Date.now() - (tabLastLoaded[plugin.entry] || 0) > TAB_STALE_MS;
+        if (!stale) return;
+        if (plugin.id === 'monitor') initMonitoring();
+        else if (plugin.id === 'notifications') fetchNotifications();
+        else if (plugin.id === 'weather') fetchWeatherData();
+    }
+    function showView(plugin, opts) {
+        const views = document.querySelectorAll('.route-view');
+        Array.prototype.forEach.call(views, v => v.classList.remove('active'));
+        const target = plugin.entry ? document.getElementById(plugin.entry) : null;
+        if (target) target.classList.add('active');
+        updateActiveNav(plugin.id);
+        runPluginLifecycle(plugin);
+        if (!(opts && opts.skipScroll)) { try { window.scrollTo(0, 0); } catch (e) {} }
+    }
+    function activateView(id, opts) {
+        const plugin = pluginById[id];
+        if (!plugin || plugin.layout === 'modal') return;
+        if (nasModule && nasModule.isSettingsOpen && nasModule.isSettingsOpen()) nasModule.closeSettings();
+        activePlugin = plugin;
+        lastNonModalRoute = plugin.id;
+        try { localStorage.setItem(ROUTE_STORAGE_KEY, plugin.id); } catch (e) {}
+        showView(plugin, opts);
+    }
+    function openSettingsRoute() {
+        if (activePlugin && activePlugin.id !== 'settings') lastNonModalRoute = activePlugin.id;
+        activePlugin = pluginById.settings;
+        updateActiveNav('settings');
+        if (nasModule && nasModule.openSettings) nasModule.openSettings();
+    }
+    // 由弹窗关闭按钮 / 遮罩 / Esc 调用：收起弹窗并回到进入设置前的路由
+    function closeSettings() {
+        if (nasModule && nasModule.closeSettings) nasModule.closeSettings();
+        if (activePlugin && activePlugin.id === 'settings') {
+            const backId = pickBaseRouteId();
+            const back = pluginById[backId] || pluginById[DEFAULT_PLUGIN_ID];
+            if (back && back.route) { try { history.replaceState(null, '', back.route); } catch (e) {} }
+            activePlugin = null;
+            if (back) activateView(back.id, { skipScroll: true });
+        }
+    }
+    function showPlugin(id) {
+        const plugin = pluginById[id];
+        if (!plugin) return;
+        if (plugin.layout === 'modal') {
+            if (!activePlugin || activePlugin.id !== 'settings') {
+                if (!activePlugin) {
+                    const base = pluginById[pickBaseRouteId()];
+                    if (base) activateView(base.id, { skipScroll: true });
+                }
+                openSettingsRoute();
+            }
+            return;
+        }
+        if (nasModule && nasModule.isSettingsOpen && nasModule.isSettingsOpen()) nasModule.closeSettings();
+        if (activePlugin && activePlugin.id === 'settings') activePlugin = null;
+        activateView(id);
+    }
+    function navigateTo(id) {
+        const plugin = pluginById[id];
+        if (!plugin || !plugin.route) return;
+        if (location.hash === plugin.route) { showPlugin(id); return; }
+        location.hash = plugin.route; // 触发 hashchange → showPlugin
+    }
+    function onHashChange() {
+        const id = resolveRouteId(location.hash);
+        const plugin = pluginById[id];
+        if (!plugin) return;
+        if (plugin.layout !== 'modal') syncHashToRoute(id);
+        showPlugin(id);
+    }
+    function initRouter() {
+        // 旧布局兜底：把 NAS 实时卡片挪回标签栏上方（原来的位置）
+        if (LEGACY_TABS) {
+            const wrap = document.getElementById('nas-realtime-wrapper');
+            const tabs = document.getElementById('tabs');
+            if (wrap && tabs && tabs.parentNode) tabs.parentNode.insertBefore(wrap, tabs);
+        }
+        buildSidebar();
+        buildTabs();
+        buildMobileNav();
+        buildMoreGrid();
+        buildQuickLinks();
+        initSidebar();
+
+        // 上次访问的路由：用于设置弹层关闭后回到原页 / 深链 #/settings 的底层页
+        try {
+            const saved = localStorage.getItem(ROUTE_STORAGE_KEY);
+            if (saved && pluginById[saved] && pluginById[saved].layout !== 'modal') lastNonModalRoute = saved;
+        } catch (e) {}
+        if (!lastNonModalRoute) lastNonModalRoute = defaultRouteId();
+
+        window.addEventListener('hashchange', onHashChange);
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && activePlugin && activePlugin.id === 'settings') { e.preventDefault(); closeSettings(); }
+        });
+
+        const initialId = resolveRouteId(location.hash);
+        const initial = pluginById[initialId];
+        if (!initial) return;
+        if (initial.layout === 'modal') {
+            showPlugin('settings');
+        } else {
+            syncHashToRoute(initialId);
+            activateView(initialId, { skipScroll: true });
+        }
+    }
+
+    // ---- 工作台首页摘要（P3-3：天气摘要 / 最近通知；快捷链接在 buildQuickLinks 生成） ----
+    let lastNotifications = [];
+    let homeWeatherCache = null; // { ts, data }
+    let homeWeatherInflight = null;
+    const HOME_WEATHER_STALE_MS = 10 * 60 * 1000;
+
+    function updateHomeGreeting() {
+        const node = document.getElementById('home-greeting');
+        if (!node) return;
+        const h = new Date().getHours();
+        const word = h < 6 ? '夜深了' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好';
+        node.textContent = `${word}，欢迎回到你的导航中心`;
+    }
+    function loadHomeSummaries() {
+        const now = Date.now();
+        // 通知：复用 fetchNotifications（成功后回填摘要并写 tabLastLoaded，打开模块时不必再请求）
+        if (now - (tabLastLoaded['tab-notifications'] || 0) > TAB_STALE_MS) fetchNotifications();
+        else renderHomeNotifications(lastNotifications);
+        // 天气摘要：轻量请求，不渲染图表（图表等天气模块可见时再画，隐藏容器宽度为 0）
+        if (!homeWeatherCache || now - homeWeatherCache.ts > HOME_WEATHER_STALE_MS) loadHomeWeather();
+        else renderHomeWeather(homeWeatherCache.data);
+    }
+    function loadHomeWeather() {
+        if (homeWeatherInflight) return homeWeatherInflight;
+        const box = document.getElementById('home-weather');
+        if (box && !homeWeatherCache) {
+            box.innerHTML = '';
+            box.appendChild(el('p', 'ws-placeholder', '正在加载天气…'));
+        }
+        homeWeatherInflight = (async () => {
+            try {
+                const res = await fetchWithRetry(WEATHER_API, {}, { timeout: 15000, retries: 2 });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                homeWeatherCache = { ts: Date.now(), data };
+                renderHomeWeather(data);
+            } catch (e) {
+                console.warn('工作台天气摘要加载失败:', e);
+                if (box && !homeWeatherCache) {
+                    box.innerHTML = '';
+                    box.appendChild(el('p', 'ws-empty', '天气数据暂不可用'));
+                }
+            } finally { homeWeatherInflight = null; }
+        })();
+        return homeWeatherInflight;
+    }
+    function renderHomeWeather(data) {
+        const box = document.getElementById('home-weather');
+        if (!box) return;
+        const latest = (data && Array.isArray(data.latest)) ? data.latest : [];
+        box.innerHTML = '';
+        if (!latest.length) { box.appendChild(el('p', 'ws-empty', '暂无天气数据')); return; }
+        latest.slice(0, 2).forEach(c => {
+            const row = el('div', 'ws-weather-row');
+            row.appendChild(el('span', 'ws-weather-city', c.city_name || ''));
+            row.appendChild(el('span', 'ws-weather-text', c.weather_text || ''));
+            row.appendChild(el('strong', 'ws-weather-temp', c.temperature != null ? `${c.temperature}°C` : '--'));
+            row.appendChild(el('span', 'ws-meta', c.humidity != null ? `湿度 ${c.humidity}%` : ''));
+            box.appendChild(row);
+        });
+    }
+    function renderHomeNotifications(list, isError) {
+        const box = document.getElementById('home-notifications');
+        if (!box) return;
+        box.innerHTML = '';
+        if (isError) { box.appendChild(el('p', 'ws-empty', '通知服务暂不可用')); return; }
+        const items = Array.isArray(list) ? list : [];
+        if (!items.length) { box.appendChild(el('p', 'ws-empty', '暂无通知')); return; }
+        const latest = items.reduce((a, b) => {
+            const tb = new Date((b && b.timestamp) || 0).getTime() || 0;
+            const ta = new Date((a && a.timestamp) || 0).getTime() || 0;
+            return tb > ta ? b : a;
+        }, items[0]);
+        box.appendChild(el('p', 'ws-notify-count', `共 ${items.length} 条通知`));
+        box.appendChild(el('p', 'ws-notify-latest', (latest && latest.content) || ''));
+        if (latest && latest.timestamp) {
+            const t = new Date(latest.timestamp);
+            if (!isNaN(t.getTime())) {
+                box.appendChild(el('time', 'ws-meta', t.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })));
+            }
+        }
     }
 
     // --- 3. 我的通知功能 ---
@@ -194,7 +619,13 @@ document.addEventListener('DOMContentLoaded', function() {
         statusEl.appendChild(div);
         if (type === 'success') { setTimeout(() => { statusEl.innerHTML = ''; }, 5000); }
     }
-    async function fetchNotifications() {
+    let notificationsInflight = null;
+    function fetchNotifications() {
+        if (notificationsInflight) return notificationsInflight;
+        notificationsInflight = doFetchNotifications().finally(() => { notificationsInflight = null; });
+        return notificationsInflight;
+    }
+    async function doFetchNotifications() {
         const listEl = document.getElementById('notifications-list');
         if (!listEl) return;
         listEl.innerHTML = `<div class="loading-state"><div class="loading-spinner"></div><div>正在刷新...</div></div>`;
@@ -205,6 +636,9 @@ document.addEventListener('DOMContentLoaded', function() {
             const data = await response.json();
             if (data.success === false) throw new Error(`API返回错误: ${data.error || '未知错误'}`);
             listEl.innerHTML = '';
+            // P3: 同步工作台「最近通知」摘要（首页可能先于通知模块触发本次请求）
+            lastNotifications = Array.isArray(data.notifications) ? data.notifications : [];
+            renderHomeNotifications(lastNotifications);
             if (data.notifications && data.notifications.length > 0) {
                 const frag = document.createDocumentFragment();
                 data.notifications.forEach(item => {
@@ -245,6 +679,7 @@ document.addEventListener('DOMContentLoaded', function() {
             err.appendChild(p);
             listEl.appendChild(err);
             showNotificationStatus(`加载失败: ${error.message}`, 'error');
+            renderHomeNotifications(null, true);
         }
     }
 
@@ -263,7 +698,13 @@ document.addEventListener('DOMContentLoaded', function() {
         err.appendChild(h2); err.appendChild(p);
         container.appendChild(err);
     }
-    async function initMonitoring() {
+    let monitoringInflight = null;
+    function initMonitoring() {
+        if (monitoringInflight) return monitoringInflight;
+        monitoringInflight = doInitMonitoring().finally(() => { monitoringInflight = null; });
+        return monitoringInflight;
+    }
+    async function doInitMonitoring() {
         const container = document.getElementById('tab-monitoring');
         if (container) container.innerHTML = `<div class="loading-state" id="mon-loading"><div class="loading-spinner"></div><p>正在加载服务监控数据...</p></div>`;
         const hideLoading = () => document.getElementById('mon-loading')?.remove();
@@ -489,7 +930,13 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // --- 5. 天气仪表盘功能 ---
     const sourceStyles = { 'HefengAPI': { label: 'API', tempColor: 'rgb(255, 99, 132)', humidColor: 'rgb(255, 159, 64)' }, 'ESP8266':   { label: '设备', tempColor: 'rgb(54, 162, 235)', humidColor: 'rgb(75, 192, 192)' }, 'default':   { label: '其他', tempColor: 'rgb(201, 203, 207)', humidColor: 'rgb(153, 102, 255)' } };
-    async function fetchWeatherData() {
+    let weatherInflight = null;
+    function fetchWeatherData() {
+        if (weatherInflight) return weatherInflight;
+        weatherInflight = doFetchWeatherData().finally(() => { weatherInflight = null; });
+        return weatherInflight;
+    }
+    async function doFetchWeatherData() {
         const loadingMessage = document.getElementById('weather-loading-message');
         const cardsContainer = document.getElementById('latest-weather-cards');
         const chartsContainer = document.getElementById('weather-charts-container');
@@ -501,6 +948,9 @@ document.addEventListener('DOMContentLoaded', function() {
             if (loadingMessage) loadingMessage.style.display = 'none';
             if (cardsContainer) cardsContainer.style.display = 'flex';
             if (chartsContainer) chartsContainer.style.display = 'flex';
+            // P3: 同一份数据同步给工作台「天气摘要」，避免首页再请求一次
+            homeWeatherCache = { ts: Date.now(), data };
+            renderHomeWeather(data);
             displayLatestWeather(data.latest);
             displayTrendCharts(data.history);
             tabLastLoaded['tab-weather'] = Date.now();
@@ -719,7 +1169,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // --- 6. NAS 实时动态监控模块 (顶部) ---
     function initNasModule() {
-        // 数据来自服务器端 KV 快照（/api/nas/realtime），不再在前端直接抓取 metrics
+        // 实时数据走本站 Pages Function：前台用 /api/nas/probe（即时抓源、前端差分算速率/CPU），
+        // 仅在工作台激活且页面可见时轮询（P3-3），离开即停
         const NAS_API = {
             index: '/api/nas/index',
             realtime: '/api/nas/realtime',
@@ -728,17 +1179,19 @@ document.addEventListener('DOMContentLoaded', function() {
             register: '/api/nas/register',
             unregister: '/api/nas/unregister'
         };
-        const NAS_POLL_INTERVAL = 5000;     // 前台 5s：probe 即时抓源，前端差分算速率/CPU
-        const NAS_POLL_BACKGROUND = 60000;  // 后台/隐藏 60s：改读 KV 快照，省资源
+        const NAS_POLL_INTERVAL = 5000;     // 工作台激活且可见时 5s 一次
         const MAX_NET_BPS = 5e9;            // 物理上限：速率 >5GB/s 视为"不可能"读数，丢弃
         const originalTitle = document.title;
 
         let realtimeTimer = null;
-        let currentPollInterval = NAS_POLL_INTERVAL;
         let nasDevices = [];                 // [{device_id,url,ts,cpu,mem,up,down,temp,fs}]
         let totalSpeeds = { up: 0, down: 0 };
         let probeLast = {};                  // device_id -> { ts, bootTime, cpuIdle, cpuTotal, netRecv, netSent }
-        let usingProbe = true;               // 前台=true 用 probe，后台=false 用 realtime
+        let moduleActive = false;            // 工作台当前是否激活（由路由设置）
+        let settingsOpen = false;
+        let lastFocusBeforeModal = null;
+        let openDialog = () => {};
+        let closeDialog = () => {};
 
         // ============ NAS 格式工具（实时卡片/标题用） ============
         function nas_formatSize(bytes, sizes, decimals = 1) {
@@ -880,41 +1333,36 @@ document.addEventListener('DOMContentLoaded', function() {
                 console.error('NAS probe 刷新失败:', e);
             }
         }
-        // 后台 snapshot：读 KV 快照（已有速率，零计算）
-        async function updateViaSnapshot() {
-            try {
-                const devs = await fetchRealtime();
-                nasDevices = mergeDevices(devs, false);
-                renderRealtimeCards();
-                totalSpeeds = { up: 0, down: 0 };
-                devs.forEach(d => { totalSpeeds.up += d.up || 0; totalSpeeds.down += d.down || 0; });
-                updatePageTitle();
-            } catch (e) {
-                if (e.name === 'AbortError') return;
-                console.error('NAS 实时刷新失败:', e);
-            }
+        // P3-3：轮询随「工作台激活 + 页面可见」启停；离开工作台或切到后台即停，回来立即补一次
+        function stopRealtime() {
+            if (realtimeTimer) { clearInterval(realtimeTimer); realtimeTimer = null; }
         }
         function startRealtime() {
-            if (realtimeTimer) clearInterval(realtimeTimer);
-            const fn = usingProbe ? updateViaProbe : updateViaSnapshot;
-            fn();
-            realtimeTimer = setInterval(fn, currentPollInterval);
+            stopRealtime();
+            if (!moduleActive || document.hidden) return;
+            updateViaProbe();
+            realtimeTimer = setInterval(updateViaProbe, NAS_POLL_INTERVAL);
         }
-        // 页面可见性变化：前台用 probe(5s)，后台用 snapshot(60s)
+        function refreshRealtimeNow() {
+            if (moduleActive && !document.hidden) updateViaProbe();
+        }
+        function setActive(active) {
+            active = !!active;
+            if (moduleActive === active) return;
+            moduleActive = active;
+            if (active) {
+                startRealtime();
+            } else {
+                stopRealtime();
+                if (document.title !== originalTitle) document.title = originalTitle;
+            }
+        }
         function onVisibilityChange() {
             if (document.hidden) {
                 if (document.title !== originalTitle) document.title = originalTitle;
-                if (usingProbe || currentPollInterval !== NAS_POLL_BACKGROUND) {
-                    usingProbe = false;
-                    currentPollInterval = NAS_POLL_BACKGROUND;
-                    startRealtime();
-                }
-            } else {
-                if (!usingProbe || currentPollInterval !== NAS_POLL_INTERVAL) {
-                    usingProbe = true;
-                    currentPollInterval = NAS_POLL_INTERVAL;
-                    startRealtime();
-                } else updatePageTitle();
+                stopRealtime();
+            } else if (moduleActive) {
+                startRealtime();
             }
         }
         document.addEventListener('visibilitychange', onVisibilityChange);
@@ -970,20 +1418,30 @@ document.addEventListener('DOMContentLoaded', function() {
             const tokenInput = document.getElementById('api-token-input');
             const saveTokenBtn = document.getElementById('save-token-button');
             if (!icon || !overlay || !closeButton || !addButton || !urlInput || !urlListContainer) return;
-            const openModal = () => {
+            // P3：设置弹窗由路由（#/settings）驱动；这里只负责打开/关闭的 DOM 行为
+            openDialog = () => {
+                if (settingsOpen) return;
+                lastFocusBeforeModal = document.activeElement;
                 if (tokenInput) tokenInput.value = getApiToken();
                 renderUrlListInModal();
                 overlay.style.display = 'flex';
+                settingsOpen = true;
+                try { closeButton.focus(); } catch (e) {}
             };
-            const closeModal = () => { overlay.style.display = 'none'; };
-            icon.addEventListener('click', openModal);
-            closeButton.addEventListener('click', closeModal);
-            overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+            closeDialog = () => {
+                if (!settingsOpen) return;
+                overlay.style.display = 'none';
+                settingsOpen = false;
+                try { if (lastFocusBeforeModal && typeof lastFocusBeforeModal.focus === 'function') lastFocusBeforeModal.focus(); } catch (e) {}
+            };
+            icon.addEventListener('click', () => navigateTo('settings'));
+            closeButton.addEventListener('click', () => closeSettings());
+            overlay.addEventListener('click', (e) => { if (e.target === overlay) closeSettings(); });
             if (saveTokenBtn && tokenInput) {
                 saveTokenBtn.addEventListener('click', () => {
                     setApiToken(tokenInput.value.trim());
                     renderUrlListInModal();
-                    usingProbe ? updateViaProbe() : updateViaSnapshot();
+                    refreshRealtimeNow();
                 });
             }
             addButton.addEventListener('click', async () => {
@@ -993,7 +1451,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (r.ok) {
                     urlInput.value = '';
                     renderUrlListInModal();
-                    usingProbe ? updateViaProbe() : updateViaSnapshot();
+                    refreshRealtimeNow();
                     if (typeof loadNasMonitoring === 'function') loadNasMonitoring();
                 } else {
                     alert('登记失败: ' + (r.message || r.error || '未知错误'));
@@ -1011,13 +1469,19 @@ document.addEventListener('DOMContentLoaded', function() {
                     renderRealtimeCards();
                 }
                 renderUrlListInModal();
-                usingProbe ? updateViaProbe() : updateViaSnapshot();
+                refreshRealtimeNow();
                 if (typeof loadNasMonitoring === 'function') loadNasMonitoring();
             });
         }
 
-        startRealtime();
         setupSettingsModal();
+        return {
+            setActive: setActive,
+            openSettings: () => openDialog(),
+            closeSettings: () => closeDialog(),
+            isSettingsOpen: () => settingsOpen,
+            refreshNow: refreshRealtimeNow
+        };
     }
 
     // --- 主应用初始化 ---
@@ -1025,8 +1489,8 @@ document.addEventListener('DOMContentLoaded', function() {
         updateTime();
         setInterval(updateTime, 1000);
         countSites();
-        handleTabs();
-        initNasModule();
+        nasModule = initNasModule(); // 先初始化 NAS 模块句柄（弹窗/轮询启停）
+        initRouter();                 // 再启动路由：按 hash 激活视图并触发生命周期
         const refreshBtn = document.getElementById('refresh-notifications-btn');
         if (refreshBtn) refreshBtn.addEventListener('click', fetchNotifications);
     }
