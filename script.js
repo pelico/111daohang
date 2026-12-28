@@ -127,6 +127,7 @@ document.addEventListener('DOMContentLoaded', function() {
     };
 
     function nasHandle() { return ctx.plugins.nas || null; }
+    function settingsHandle() { return ctx.plugins.settings || null; }
 
     // 把 location.hash 解析为合法插件 id；未知/缺省回退默认模块；旧布局下 home/more 不可用
     function resolveRouteId(hash) {
@@ -377,8 +378,8 @@ document.addEventListener('DOMContentLoaded', function() {
     function activateView(id, opts) {
         const plugin = pluginById[id];
         if (!plugin || plugin.layout === 'modal') return;
-        const nas = nasHandle();
-        if (nas && nas.isSettingsOpen && nas.isSettingsOpen()) nas.closeSettings();
+        const settings = settingsHandle();
+        if (settings && settings.isOpen && settings.isOpen()) settings.close();
         activePlugin = plugin;
         lastNonModalRoute = plugin.id;
         try { localStorage.setItem(ROUTE_STORAGE_KEY, plugin.id); } catch (e) {}
@@ -388,13 +389,13 @@ document.addEventListener('DOMContentLoaded', function() {
         if (activePlugin && activePlugin.id !== 'settings') lastNonModalRoute = activePlugin.id;
         activePlugin = pluginById.settings;
         updateActiveNav('settings');
-        const nas = nasHandle();
-        if (nas && nas.openSettings) nas.openSettings();
+        const settings = settingsHandle();
+        if (settings && settings.open) settings.open();
     }
     // 由弹窗关闭按钮 / 遮罩 / Esc 调用：收起弹窗并回到进入设置前的路由
     function closeSettings() {
-        const nas = nasHandle();
-        if (nas && nas.closeSettings) nas.closeSettings();
+        const settings = settingsHandle();
+        if (settings && settings.close) settings.close();
         if (activePlugin && activePlugin.id === 'settings') {
             const backId = pickBaseRouteId();
             const back = pluginById[backId] || pluginById[DEFAULT_PLUGIN_ID];
@@ -406,7 +407,6 @@ document.addEventListener('DOMContentLoaded', function() {
     function showPlugin(id) {
         const plugin = pluginById[id];
         if (!plugin) return;
-        const nas = nasHandle();
         if (plugin.layout === 'modal') {
             if (!activePlugin || activePlugin.id !== 'settings') {
                 if (!activePlugin) {
@@ -417,7 +417,8 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             return;
         }
-        if (nas && nas.isSettingsOpen && nas.isSettingsOpen()) nas.closeSettings();
+        const settings = settingsHandle();
+        if (settings && settings.isOpen && settings.isOpen()) settings.close();
         if (activePlugin && activePlugin.id === 'settings') activePlugin = null;
         activateView(id);
     }
@@ -446,6 +447,9 @@ document.addEventListener('DOMContentLoaded', function() {
         buildMobileNav();
         buildMoreGrid();
         initSidebar();
+        // 顶栏齿轮 → 设置路由（弹窗开关由 plugins/settings 负责）
+        const settingsIcon = document.getElementById('settings-icon');
+        if (settingsIcon) settingsIcon.addEventListener('click', () => navigateTo('settings'));
 
         // 上次访问的路由：用于设置弹层关闭后回到原页 / 深链 #/settings 的底层页
         try {

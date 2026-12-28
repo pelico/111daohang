@@ -13,7 +13,8 @@
  *   entry           视图容器 DOM id（layout=modal 时为空）
  *   frame           iframe 地址（layout=frame 时必填，可带 ?v= 版本号）
  *   css             模块可选样式（预留；P3-6 起模块样式统一在 css/modules.css）
- *   settingsSchema  设置项声明（预留；P4-2 设置中心按此渲染）
+ *   settingsSchema  设置项声明（P4-2：由 plugins/settings/index.js 自动渲染进设置弹窗）
+ *                   字段：key / label / type('url'|'password'|'text'|'devices') / domId? / placeholder? / hint? / actionLabel? / buttonId?
  *   writesPerDay    该模块预计产生的后端写入量/天（写入预算核对用；0=前端不写库）
  *   nav             是否进入侧栏与标签栏（默认 true）
  *   mobileNav       移动端底部导航（由 APP_MOBILE_NAV 显式列 4 主入口 + 更多）
@@ -40,11 +41,11 @@
         },
         {
             id: 'chat', title: '聊天室', icon: 'fas fa-comments', group: '消息', order: 40,
-            route: '#/chat', layout: 'frame', entry: 'tab-chat', frame: 'yychat-chat/index.html?v=20261228p4a', nav: true, writesPerDay: 0
+            route: '#/chat', layout: 'frame', entry: 'tab-chat', frame: 'yychat-chat/index.html?v=20261228p4b', nav: true, writesPerDay: 0
         },
         {
             id: 'voice', title: '精灵语音', icon: 'fas fa-microphone', group: '消息', order: 50,
-            route: '#/voice', layout: 'frame', entry: 'tab-voice', frame: 'tmjlchat.html?v=20261228p4a', nav: true, writesPerDay: 0
+            route: '#/voice', layout: 'frame', entry: 'tab-voice', frame: 'tmjlchat.html?v=20261228p4b', nav: true, writesPerDay: 0
         },
         {
             id: 'weather', title: '天气仪表盘', icon: 'fas fa-cloud-sun', group: '工具', order: 60,
@@ -54,8 +55,21 @@
             id: 'settings', title: '设置', icon: 'fas fa-cog', group: '设置', order: 90,
             route: '#/settings', layout: 'modal', entry: '', nav: true, writesPerDay: 0,
             settingsSchema: [
-                { key: 'nas.url', label: 'Node Exporter metrics 地址', type: 'url' },
-                { key: 'api.token', label: '接口访问令牌（SITE_API_TOKEN）', type: 'password' }
+                {
+                    key: 'nas.url', label: 'Node Exporter metrics 地址', type: 'url',
+                    domId: 'new-nas-url', buttonId: 'add-nas-button', actionLabel: '添加',
+                    placeholder: '例如: https://my-nas.example.com/metrics',
+                    hint: '在这里添加或删除您的 Node Exporter metrics 地址。'
+                },
+                {
+                    key: 'api.token', label: '接口访问令牌（可选）', type: 'password',
+                    domId: 'api-token-input', buttonId: 'save-token-button', actionLabel: '保存令牌',
+                    placeholder: '未启用鉴权可留空',
+                    hint: '服务端配置了 SITE_API_TOKEN 后，需在此填写相同令牌才能增删设备；未配置可留空。'
+                },
+                {
+                    key: 'nas.devices', label: '当前监控列表', type: 'devices', domId: 'nas-url-list'
+                }
             ]
         },
         {

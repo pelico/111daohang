@@ -89,6 +89,7 @@ test('manifest: 静态资源带版本号，避免 immutable 缓存陈旧', () =>
 test('P4-1: 基础层与插件脚本独立成文件并被 index.html 引用', () => {
 	const files = [
 		'core/util.js', 'core/plugins.js',
+		'plugins/settings/index.js',
 		'plugins/links/index.js', 'plugins/notifications/index.js', 'plugins/weather/index.js',
 		'plugins/monitor/index.js', 'plugins/nas/index.js', 'plugins/chat/index.js',
 		'plugins/voice/index.js', 'plugins/home/index.js'
@@ -101,4 +102,38 @@ test('P4-1: 基础层与插件脚本独立成文件并被 index.html 引用', ()
 	assert.ok(html.indexOf('core/util.js') < html.indexOf('plugins/links/index.js'));
 	assert.ok(html.indexOf('core/plugins.js') < html.indexOf('plugins/links/index.js'));
 	assert.ok(html.indexOf('plugins/home/index.js') < html.indexOf('src="script.js'));
+});
+
+test('P4-2: 设置中心 schema 字段完整，弹窗内容由设置插件动态渲染', () => {
+	const settings = PLUGINS.find(p => p.id === 'settings');
+	assert.ok(settings && settings.layout === 'modal');
+	assert.ok(Array.isArray(settings.settingsSchema) && settings.settingsSchema.length >= 3);
+
+	const types = new Set(['url', 'password', 'text', 'devices']);
+	const keys = settings.settingsSchema.map(s => s.key);
+	assert.equal(new Set(keys).size, keys.length, 'settingsSchema key 不能重复');
+	for (const item of settings.settingsSchema) {
+		assert.ok(item.key && item.label, `设置项缺 key/label: ${JSON.stringify(item)}`);
+		assert.ok(types.has(item.type), `未知设置类型: ${item.type}`);
+		if (item.type === 'url') {
+			assert.ok(item.domId && item.actionLabel && item.placeholder, `${item.key} 缺少 domId/actionLabel/placeholder`);
+		}
+		if (item.type === 'password') {
+			assert.ok(item.domId && item.actionLabel && item.hint, `${item.key} 缺少 domId/actionLabel/hint`);
+		}
+		if (item.type === 'devices') {
+			assert.ok(item.domId, `${item.key} 需要 domId 作为列表容器`);
+		}
+	}
+
+	// 弹窗内容容器存在，字段由 settings 插件渲染（静态 HTML 不再硬编码 NAS 表单/设备列表 id）
+	assert.ok(html.includes('id="settings-modal-content"'), '缺少设置内容容器');
+	assert.ok(html.includes('plugins/settings/index.js?v='), '未引入设置插件');
+	assert.ok(html.indexOf('src="plugins/manifest.js') < html.indexOf('src="plugins/settings/index.js'));
+	assert.ok(html.indexOf('src="plugins/settings/index.js') < html.indexOf('src="plugins/nas/index.js'));
+	assert.ok(!html.includes('id="new-nas-url"'), '设置字段 DOM 不应再硬编码在 index.html');
+	assert.ok(!html.includes('id="api-token-input"'), '设置字段 DOM 不应再硬编码在 index.html');
+	// 设置字段的 domId 由 schema 声明，供业务插件（plugins/nas）事件委托使用
+	const domIds = settings.settingsSchema.filter(s => s.domId).map(s => s.domId);
+	assert.ok(domIds.includes('new-nas-url') && domIds.includes('api-token-input') && domIds.includes('nas-url-list'));
 });

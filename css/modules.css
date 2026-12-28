@@ -121,6 +121,9 @@
 .add-nas-form button { padding: 10px 15px; background-color: var(--primary-color); color: #fff; border: none; border-radius: 6px; cursor: pointer; }
 .settings-modal-content > p { margin-bottom: 10px; }
 .settings-modal-content h3 { margin: 18px 0 8px; font-size: 1rem; color: var(--text-color); line-height: 1.4; }
+.settings-field { margin-bottom: 6px; }
+.settings-field > h3:first-child { margin-top: 0; }
+.settings-empty { color: var(--text-light); margin: 0; }
 .settings-hint { font-size: 0.85rem; color: var(--text-light); margin: 0 0 10px; line-height: 1.55; }
 .nas-url-list { max-height: 200px; overflow-y: auto; }
 .nas-url-item { display: flex; justify-content: space-between; align-items: center; padding: 10px; background-color: var(--surface-nested); border-radius: 6px; margin-bottom: 10px; }

@@ -8,7 +8,7 @@
     const MONITORING_PROXY_API = 'https://up-api.111312.xyz/';
     // NAS 数据走本站 Pages Function 内部流转，无需外部 worker 域名
     const NAS_HISTORY_API = '/api/nas/history';
-    const NAS_INDEX_API = '/api/nas/index';
+    const NAS_DEVICES_API = '/api/nas/devices';
     const STATUS_MAP = { 0: { text: '暂停中', class: 'status-warning', icon: 'fa-pause-circle' }, 1: { text: '未检查', class: 'status-warning', icon: 'fa-question-circle' }, 2: { text: '运行中', class: 'status-up', icon: 'fa-check-circle' }, 8: { text: '疑似故障', class: 'status-warning', icon: 'fa-exclamation-circle' }, 9: { text: '服务中断', class: 'status-down', icon: 'fa-times-circle' } };
     const NAS_DEVICE_PALETTE = ['rgb(30,136,229)', 'rgb(76,175,80)', 'rgb(255,152,0)', 'rgb(156,39,176)', 'rgb(244,67,54)', 'rgb(0,172,193)', 'rgb(139,195,74)', 'rgb(121,85,72)'];
 
@@ -127,7 +127,7 @@
         if (old) old.remove();
         let devices = [];
         try {
-            const res = await core.apiFetch(NAS_INDEX_API, { cache: 'no-store' }, 15000);
+            const res = await core.apiFetch(NAS_DEVICES_API, { cache: 'no-store' }, 15000);
             const data = res.ok ? await res.json() : {};
             devices = (data && Array.isArray(data.devices)) ? data.devices : [];
         } catch (e) { devices = []; }

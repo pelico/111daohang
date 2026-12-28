@@ -1,7 +1,7 @@
-/* plugins/nas/index.js — NAS 实时动态监控 + 设置弹窗（P4-1 自 script.js 迁出）
- * 负责顶部实时卡片（#nas-grid-container）与设置弹窗（#settings-modal-overlay）的 DOM 行为；
- * 弹窗开关本身由外壳路由（#/settings）驱动：ctx.route.navigateTo('settings') / ctx.route.closeSettings()。
- * 对外能力（ctx.plugins.nas）：setActive / openSettings / closeSettings / isSettingsOpen / refreshNow。
+/* plugins/nas/index.js — NAS 实时动态监控 + 设置弹窗里的设备登记/注销（P4-1 自 script.js 迁出，P4-2 接入设置中心）
+ * 负责顶部实时卡片（#nas-grid-container）；设置弹窗由 plugins/settings 按 settingsSchema 渲染，
+ * 这里通过 #settings-modal-content 上的 settings:open / settings:submit 事件处理设备增删与令牌保存。
+ * 对外能力（ctx.plugins.nas）：setActive / refreshNow。
  */
 (function () {
     'use strict';
@@ -15,12 +15,10 @@
         // 实时数据走本站 Pages Function：前台用 /api/nas/probe（即时抓源、前端差分算速率/CPU），
         // 仅在工作台激活且页面可见时轮询（P3-3），离开即停
         const NAS_API = {
-            index: '/api/nas/index',
+            devices: '/api/nas/devices',
             realtime: '/api/nas/realtime',
             history: '/api/nas/history',
-            probe: '/api/nas/probe',
-            register: '/api/nas/register',
-            unregister: '/api/nas/unregister'
+            probe: '/api/nas/probe'
         };
         const NAS_POLL_INTERVAL = 5000;     // 工作台激活且可见时 5s 一次
         const MAX_NET_BPS = 5e9;            // 物理上限：速率 >5GB/s 视为"不可能"读数，丢弃
@@ -31,10 +29,6 @@
         let totalSpeeds = { up: 0, down: 0 };
         let probeLast = {};                  // device_id -> { ts, bootTime, cpuIdle, cpuTotal, netRecv, netSent }
         let moduleActive = false;            // 工作台当前是否激活（由路由设置）
-        let settingsOpen = false;
-        let lastFocusBeforeModal = null;
-        let openDialog = function () {};
-        let closeDialog = function () {};
 
         // 设置弹窗登记/注销设备后，通知监控页刷新 NAS 历史区（monitor 插件提供）
         function refreshMonitoring() {
@@ -233,10 +227,15 @@
         }
         document.addEventListener('visibilitychange', onVisibilityChange);
 
-        // ============ 设置弹窗：设备注册/注销（写入服务器 KV） ============
-        async function postJson(url, body) {
+        // ============ 设置弹窗：设备注册/注销（P4-2 由设置中心渲染，这里只处理事件） ============
+        async function requestJson(url, method, body) {
             try {
-                const res = await core.apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 15000);
+                const init = { method: method, cache: 'no-store', headers: {} };
+                if (body !== undefined) {
+                    init.headers['Content-Type'] = 'application/json';
+                    init.body = JSON.stringify(body);
+                }
+                const res = await core.apiFetch(url, init, 15000);
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok && data && !data.error) data.error = `HTTP ${res.status}`;
                 return data;
@@ -244,7 +243,7 @@
         }
         async function loadDeviceList() {
             try {
-                const res = await core.apiFetch(NAS_API.index, { cache: 'no-store' }, 15000);
+                const res = await core.apiFetch(NAS_API.devices, { cache: 'no-store' }, 15000);
                 const data = res.ok ? await res.json() : {};
                 return (data && Array.isArray(data.devices)) ? data.devices : [];
             } catch (e) { return []; }
@@ -255,7 +254,7 @@
             listContainer.innerHTML = '';
             const devices = await loadDeviceList();
             if (!devices.length) {
-                listContainer.textContent = '（暂无设备，可在下方添加 metrics 链接）';
+                listContainer.textContent = '（暂无设备，可在上方添加 metrics 链接）';
                 return;
             }
             const frag = document.createDocumentFragment();
@@ -274,60 +273,46 @@
             });
             listContainer.appendChild(frag);
         }
-        function setupSettingsModal() {
-            const icon = document.getElementById('settings-icon');
-            const overlay = document.getElementById('settings-modal-overlay');
-            const closeButton = document.getElementById('settings-close-button');
-            const addButton = document.getElementById('add-nas-button');
-            const urlInput = document.getElementById('new-nas-url');
-            const urlListContainer = document.getElementById('nas-url-list');
-            const tokenInput = document.getElementById('api-token-input');
-            const saveTokenBtn = document.getElementById('save-token-button');
-            if (!icon || !overlay || !closeButton || !addButton || !urlInput || !urlListContainer) return;
-            // P3：设置弹窗由路由（#/settings）驱动；这里只负责打开/关闭的 DOM 行为
-            openDialog = () => {
-                if (settingsOpen) return;
-                lastFocusBeforeModal = document.activeElement;
-                if (tokenInput) tokenInput.value = core.getApiToken();
+        function fillTokenInput() {
+            const content = document.getElementById('settings-modal-content');
+            const tokenInput = content ? content.querySelector('[data-setting-input="api.token"]') : null;
+            if (tokenInput) tokenInput.value = core.getApiToken();
+        }
+        function setupSettingsBindings() {
+            const content = document.getElementById('settings-modal-content');
+            if (!content) return;
+            // 弹窗打开：回填令牌并刷新设备列表（由 plugins/settings 在渲染完成后派发）
+            content.addEventListener('settings:open', () => {
+                fillTokenInput();
                 renderUrlListInModal();
-                overlay.style.display = 'flex';
-                settingsOpen = true;
-                try { closeButton.focus(); } catch (e) {}
-            };
-            closeDialog = () => {
-                if (!settingsOpen) return;
-                overlay.style.display = 'none';
-                settingsOpen = false;
-                try { if (lastFocusBeforeModal && typeof lastFocusBeforeModal.focus === 'function') lastFocusBeforeModal.focus(); } catch (e) {}
-            };
-            icon.addEventListener('click', () => ctx.route.navigateTo('settings'));
-            closeButton.addEventListener('click', () => ctx.route.closeSettings());
-            overlay.addEventListener('click', (e) => { if (e.target === overlay) ctx.route.closeSettings(); });
-            if (saveTokenBtn && tokenInput) {
-                saveTokenBtn.addEventListener('click', () => {
-                    core.setApiToken(tokenInput.value.trim());
+            });
+            // 字段提交：由设置中心按 settingsSchema 渲染表单后冒泡上来
+            content.addEventListener('settings:submit', async (e) => {
+                const detail = (e && e.detail) || {};
+                if (detail.key === 'nas.url') {
+                    const newUrl = String(detail.value || '').trim();
+                    if (!newUrl) return;
+                    const r = await requestJson(NAS_API.devices, 'POST', { url: newUrl });
+                    if (r.ok) {
+                        if (detail.input) detail.input.value = '';
+                        renderUrlListInModal();
+                        refreshRealtimeNow();
+                        refreshMonitoring();
+                    } else {
+                        alert('登记失败: ' + (r.message || r.error || '未知错误'));
+                    }
+                } else if (detail.key === 'api.token') {
+                    core.setApiToken(String(detail.value || '').trim());
                     renderUrlListInModal();
                     refreshRealtimeNow();
-                });
-            }
-            addButton.addEventListener('click', async () => {
-                const newUrl = urlInput.value.trim();
-                if (!newUrl) return;
-                const r = await postJson(NAS_API.register, { url: newUrl });
-                if (r.ok) {
-                    urlInput.value = '';
-                    renderUrlListInModal();
-                    refreshRealtimeNow();
-                    refreshMonitoring();
-                } else {
-                    alert('登记失败: ' + (r.message || r.error || '未知错误'));
                 }
             });
-            urlListContainer.addEventListener('click', async (e) => {
-                const btn = e.target.closest('.delete-nas-button');
+            // 设备列表「删除」按钮（列表内容动态生成，事件委托到弹窗内容容器）
+            content.addEventListener('click', async (e) => {
+                const btn = e.target && e.target.closest ? e.target.closest('.delete-nas-button') : null;
                 if (!btn) return;
                 const deviceId = btn.getAttribute('data-device');
-                const r = await postJson(NAS_API.unregister, { device_id: deviceId });
+                const r = await requestJson(NAS_API.devices, 'DELETE', { device_id: deviceId });
                 if (r.ok) {
                     // 手动注销：从本地缓存移除，卡片才真正消失（区别于临时抓取失败）
                     nasDevices = nasDevices.filter(d => d.device_id !== deviceId);
@@ -340,12 +325,9 @@
             });
         }
 
-        setupSettingsModal();
+        setupSettingsBindings();
         return {
             setActive: setActive,
-            openSettings: () => openDialog(),
-            closeSettings: () => closeDialog(),
-            isSettingsOpen: () => settingsOpen,
             refreshNow: refreshRealtimeNow
         };
     }

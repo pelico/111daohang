@@ -32,10 +32,10 @@ flowchart LR
 
 | 模块 | 位置 | 说明 |
 |---|---|---|
-| 主面板 | `index.html` `script.js` `core/route.js` `core/util.js` `core/plugins.js` `plugins/manifest.js` `plugins/*/index.js` `css/core.css` `css/modules.css` `_headers` | P4-1 起为「外壳 + 注册表 + 功能插件」：侧栏（≥1024）/ 顶部标签栏（768–1023）/ 底部导航（≤767）均由 `plugins/manifest.js` 生成；`script.js` 只保留路由、导航、iframe 懒加载与 `postMessage`、设置弹层路由、播放器收起；工具收口到 `core/util.js`（`AppCore`），业务模块在 `plugins/{links,notifications,weather,monitor,nas,chat,voice,home}/index.js`（通过 `AppPlugins.register` 注册，`ctx` 注入 `core/api/ui/charts/frame/route/state`）；NAS 轮询仅工作台激活且页面可见时启停；旧布局开关 `?legacy=1` / `LEGACY_TABS=1` |
-| NAS 同源接口 | `functions/api/nas/*.js` `functions/_lib/{parse,auth,validate,http,store}.js` | `index` `probe` `realtime` `history` `register` `unregister`；`probe` 只读、不写库；P2 起读 D1 优先、回退 KV，`index`/`realtime` 边缘缓存 20s |
+| 主面板 | `index.html` `script.js` `core/route.js` `core/util.js` `core/plugins.js` `plugins/manifest.js` `plugins/*/index.js` `css/core.css` `css/modules.css` `_headers` | P4-1 起为「外壳 + 注册表 + 功能插件」：侧栏（≥1024）/ 顶部标签栏（768–1023）/ 底部导航（≤767）均由 `plugins/manifest.js` 生成；`script.js` 只保留路由、导航、iframe 懒加载与 `postMessage`、设置弹层路由、播放器收起；工具收口到 `core/util.js`（`AppCore`），业务模块在 `plugins/{settings,links,notifications,weather,monitor,nas,chat,voice,home}/index.js`（通过 `AppPlugins.register` 注册，`ctx` 注入 `core/api/ui/charts/frame/route/state`）；NAS 轮询仅工作台激活且页面可见时启停；旧布局开关 `?legacy=1` / `LEGACY_TABS=1`。P4-2 起设置弹窗内容由 `plugins/settings` 按 manifest 的 `settingsSchema` 动态渲染（`settings:open` / `settings:submit` 事件协议，业务插件不改弹窗 DOM） |
+| NAS 同源接口 | `functions/api/nas/*.js` `functions/_lib/{devices,sanitize,parse,device-id,auth,validate,http,store}.js` `shared/{parse,device-id,sanitize}.js` | 新接口 `/api/nas/devices`（`GET` 列表 / `POST {url}` 登记 / `DELETE`（JSON `{device_id}` 或 `?device_id=`）注销，错误统一 `{ok:false,error,message}`）；`index` `register` `unregister` 为兼容旧版的薄别名（已标 `@deprecated`）；`probe` 只读、不写库；P2 起读 D1 优先、回退 KV，`devices` 列表与 `realtime` 边缘缓存 20s；解析 / 设备 id / 数值清洗的**唯一实现**在仓库根 `shared/`，Functions 与 Worker 共用 |
 | 管理与健康检查 | `functions/api/health.js` `functions/api/admin/backfill.js` | `GET /api/health` 公开聚合健康；`POST /api/admin/backfill` 一次性 KV→D1 回填（需 `SITE_API_TOKEN`） |
-| 采集 Worker | `worker/ingest/src/index.js` `wrangler.toml` | 每 30 分钟经 Pages `probe` 取数，BigInt 差分算速率；写 D1（samples/devices + P2 表）并保留 KV 双写窗口；在 UTC 03:00 的 30 分钟轮次内联执行清理与 `ingest_runs` 裁剪（免费档账号级 cron 上限 5 条，只配一条 cron）；可选 `ALERT_WEBHOOK` 失败告警（1 小时防抖） |
+| 采集 Worker | `worker/ingest/src/index.js` `worker/ingest/src/schedules.js` `wrangler.toml` | 每 30 分钟经 Pages `probe` 取数，BigInt 差分算速率（解析 / 清洗复用根目录 `shared/`）；写 D1（samples/devices + P2 表）并保留 KV 双写窗口；`schedules.js` 为 cron 注册表（`resolveJobs(cron, scheduledTime)` 分发，UTC 03:00 的 30 分钟轮次先清理后采样；写预算 `estimateDailyWrites()`：单设备约 146 行/天、10 台约 1019 行/天）；可选 `ALERT_WEBHOOK` 失败告警（1 小时防抖） |
 | 钉钉代理 | `functions/api/dingtalk.js` | 四层去重后转发钉钉 webhook（`DINGTALK_WEBHOOK`） |
 | 聊天室 | `yychat-chat/index.html` `sw.js` | 公共 MQTT 通道、画板、表情、Web Notification；调用同源 `/api/dingtalk` |
 | 精灵语音 / 传声筒 | `tmjlchat.html` | 调 `https://tm-api.111312.xyz`（后端不在本仓库） |
@@ -73,10 +73,10 @@ flowchart LR
 
 ### Worker（`worker/ingest`）
 
-- 部署：`cd worker/ingest && wrangler deploy`
+- 部署：`cd worker/ingest && wrangler deploy`（**必须用 wrangler 打包部署**：P4-3 起 Worker import 仓库根 `shared/`，Cloudflare Dashboard「编辑代码」单文件粘贴不再适用）
 - 绑定：D1 `DB`、KV `KV`；变量：`METRICS_URL`（默认/保底源）、`PROBE_URL`、`KV_DUAL_WRITE`（可选，`0` 关闭 KV 旁路）
 - Secret：`INGEST_TOKEN`（与 Pages 同值）、`ALERT_WEBHOOK`（可选，连续失败告警 webhook，1 小时防抖）
-- 定时：`crons = ["*/30 * * * *"]`（30 分钟采样；UTC 03:00 的轮次先内联执行每日清理/裁剪再采样。免费档每账号最多 5 条 cron 触发器，不能为清理再加第二条）
+- 定时：`crons = ["*/30 * * * *"]`（30 分钟采样；UTC 03:00 的轮次先内联执行每日清理/裁剪再采样。免费档每账号最多 5 条 cron 触发器，不能为清理再加第二条）；cron → 任务的分发在 `worker/ingest/src/schedules.js`（`SCHEDULES` / `resolveJobs`），新增定时任务只改注册表
 - 健康检查：`GET <worker>/health`（最近一轮采集状态，D1 `ingest_runs` 优先回退 KV）
 
 ### P2 上线步骤（KV → D1）
@@ -101,7 +101,7 @@ curl https://111daohang.pages.dev/api/health
 
 ```bash
 # 测试与静态检查
-npm test          # node --test（parse / security / store / manifest+route）
+npm test          # node --test（parse / security / store / manifest+route / device-id / devices / dingtalk / history / schedules）
 npm run lint      # 语法、密钥文件、宽 CORS、JSON 校验
 
 # 主站 + Functions（需要 Pages 项目绑定的 D1/KV，本地用 --d1/--kv 指定或先创建本地库）
@@ -118,7 +118,7 @@ curl "http://localhost:8787/cdn-cgi/handler/scheduled"
 ### 前端路由与旧布局开关（P3）
 
 - **路由**：hash 路由 `#/home`（工作台）、`#/links`、`#/monitor`、`#/notifications`、`#/chat`、`#/voice`、`#/weather`、`#/settings`（设置弹层）、`#/more`（移动端「更多」）；无 hash 默认 `#/home`，无效 hash 回落 `#/home`；`history.replaceState` 同步 hash，`localStorage['app.lastRoute']` 记住上次非弹层路由。
-- **注册表**：`plugins/manifest.js` 导出 `window.APP_PLUGINS`（`{ id, title, icon, group, order, route, layout, entry, frame?, settingsSchema?, writesPerDay }`）、`APP_GROUPS`、`APP_MOBILE_NAV`；新增/调整模块只改注册表与 `index.html` 中对应 `entry` 视图。
+- **注册表**：`plugins/manifest.js` 导出 `window.APP_PLUGINS`（`{ id, title, icon, group, order, route, layout, entry, frame?, settingsSchema?, writesPerDay }`）、`APP_GROUPS`、`APP_MOBILE_NAV`；新增/调整模块只改注册表与 `index.html` 中对应 `entry` 视图。`settingsSchema` 字段：`key / label / type('url'|'password'|'text'|'devices') / domId? / buttonId? / placeholder? / hint? / actionLabel?`，由 `plugins/settings` 自动渲染为设置弹窗字段。
 - **响应式导航**：≥1024 左侧可折叠侧栏（240↔64，`localStorage['app.sidebarCollapsed']`）；768–1023 顶部横向滚动标签栏；≤767 底部导航 4 主入口 + 更多（安全区 `env(safe-area-inset-bottom)`）。
 - **旧布局兜底**：`?legacy=1` 或 `localStorage['app.legacyTabs']='1'` 或 `window.LEGACY_TABS=1` 时给 `<html>` 加 `legacy-tabs`，恢复一版「单列 + 换行标签栏 + 全局 NAS 卡片」旧布局（`home`/`more` 回落到 `#/links`）。
 - **iframe 模块**：`chat` / `voice` 仍为 iframe，懒加载 + 高度 `calc(100dvh - var(--frame-offset))`；外壳侧 `postMessage` 协议仅接受同源且 `e.source` 匹配的 iframe：`app:ready`、`app:open-tab`（限 `[a-z0-9_-]{1,32}` 且路由存在）、`app:resize`（320–2000px）。
@@ -145,8 +145,8 @@ curl "http://localhost:8787/cdn-cgi/handler/scheduled"
 - P2 尚未上线：需按「P2 上线步骤」执行迁移 + 回填 + 健康检查，观察 7 天后关闭 `KV_DUAL_WRITE`
 - `tmjlchat.html` 密码存 `localStorage`、`/clear` 无鉴权、`/history` 明文轮询 → **P5**（需连同 `tm-api` 后端）
 - 聊天室基于公共 MQTT broker、主题可猜、无鉴权 → **P5**
-- 重复代码：`parse.js` 两份、Worker 内联单文件 → **P4**（`shared/` 合并）
-- 静态资源仍用手工 `?v=` 版本号（`_headers` 对 `/css/*`、`/core/*`、`/plugins/*`、`/script.js*`、`/yychat-chat/*`、`/tmjlchat.html*` 设为 immutable）→ **P6-5** 或每次发布递增（P3 起主资源统一为 `?v=20261228p4a`，改动任意资源须同步改 `index.html` 中的版本号）
+- ~~重复代码：`parse.js` 两份、Worker 内联单文件~~ → **P4-3 已收口**：唯一实现在 `shared/{parse,device-id,sanitize}.js`，Functions 转发导出、Worker 直接 import（代价：Worker 需 `wrangler deploy` 打包部署）
+- 静态资源仍用手工 `?v=` 版本号（`_headers` 对 `/css/*`、`/core/*`、`/plugins/*`、`/script.js*`、`/yychat-chat/*`、`/tmjlchat.html*` 设为 immutable）→ **P6-5** 或每次发布递增（P4-2 起主资源统一为 `?v=20261228p4b`，改动任意资源须同步改 `index.html` 中的版本号与 `plugins/manifest.js` 两个 iframe 地址）
 
 ---
 
@@ -158,8 +158,8 @@ curl "http://localhost:8787/cdn-cgi/handler/scheduled"
 | P1 | 写入配额优化（不动 schema） | 无（仅采集频率与写入节流） | 低 | 已完成 |
 | P2 | KV → D1 单一事实源 | 无（设备增删更及时） | 中 | Worker 已部署并校准；待配置 Pages 环境变量与实测 |
 | P3 | 前端外壳：路由 / 侧栏 / 工作台 / 移动端 | 有（布局升级） | 中 | 代码完成，待线上实测（`?legacy=1` 可回滚旧布局） |
-| P4 | 插件化与代码拆分（manifest / shared / 路由语义化） | 无 | 低 | 待开始 |
-| P5 | 功能域合并与安全深化（消息中心、聊天鉴权、设置中心） | 有 | 中高 | 待开始 |
+| P4 | 插件化与代码拆分（manifest / shared / 路由语义化 / 设置中心） | 无 | 低 | 代码完成，待线上实测（Worker 需 `wrangler deploy` 重新部署） |
+| P5 | 功能域合并与安全深化（消息中心、聊天鉴权、钉钉服务端化、精灵语音鉴权、运行时 ADR） | 有 | 中高 | 待开始 |
 | P6 | 质量闭环（CI、测试、可观测、备份） | 无 | 低 | 待开始 |
 
 完整的任务清单、验收标准、风险与回滚预案见 **[docs/ROADMAP.md](docs/ROADMAP.md)**。
