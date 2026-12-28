@@ -322,7 +322,9 @@ button { font-family: inherit; }
 .mobile-nav-item.active { color: var(--primary-color); }
 .mobile-nav-item:focus-visible { outline-offset: -3px; }
 
-/* --- iframe 模块（P3-5：高度按视口计算，替代 75vh） --- */
+/* --- iframe 模块（P3-5：高度按视口计算，替代 75vh） ---
+   高度同时给出 vh 兜底：旧版手机浏览器 / 部分 App 内置 WebView 不支持 dvh，
+   若只写 dvh 该声明会被整条丢弃 → 容器高度塌陷为 0，iframe 退化成 150px 细条。 */
 .tab-content.iframe-tab {
     background: var(--card-bg);
     border-radius: var(--radius-card);
@@ -332,6 +334,7 @@ button { font-family: inherit; }
 }
 .tab-content.iframe-tab.active {
     display: block;
+    height: calc(100vh - var(--frame-offset));
     height: calc(100dvh - var(--frame-offset));
     min-height: 480px;
 }
@@ -428,6 +431,8 @@ footer {
     .ws-card { padding: 14px; }
     .more-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
     .tab-content.iframe-tab.active {
+        height: calc(100vh - var(--frame-offset));
+        height: calc(100vh - var(--frame-offset) - env(safe-area-inset-bottom));
         height: calc(100dvh - var(--frame-offset) - env(safe-area-inset-bottom));
         min-height: 360px;
     }

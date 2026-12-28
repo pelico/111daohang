@@ -149,7 +149,7 @@
   }
   #emoji-btn { flex-shrink: 0; }
   #text {
-    flex: 1; resize: none; max-height: 120px; min-height: 40px; padding: 10px 14px; border-radius: 20px;
+    flex: 1; min-width: 0; resize: none; max-height: 120px; min-height: 40px; padding: 10px 14px; border-radius: 20px;
     border: 1px solid var(--border); background: #fff; color: var(--text);
     font-size: 15px; outline: none; line-height: 1.4; font-family: inherit;
   }
@@ -225,6 +225,34 @@
 
   #messages::-webkit-scrollbar, #emoji-panel::-webkit-scrollbar, #board-emoji-bar::-webkit-scrollbar { width: 6px; height: 6px; }
   #messages::-webkit-scrollbar-thumb, #emoji-panel::-webkit-scrollbar-thumb, #board-emoji-bar::-webkit-scrollbar-thumb { background: rgba(26,115,232,.35); border-radius: 3px; }
+
+  /* 手机端（门户内 iframe 宽度约 300–370px）：左侧 76px 侧栏改为顶部工具条，聊天区占满整宽 */
+  @media (max-width: 560px) {
+    #app { flex-direction: column; }
+    #sidebar {
+      width: 100%; flex-direction: row; align-items: center; justify-content: flex-start;
+      padding: 5px 8px; gap: 6px; border-right: none; border-bottom: 1px solid rgba(0,0,0,.08);
+    }
+    .sidebar-spacer { flex: 1; }
+    .nav-btn { width: auto; height: 34px; padding: 0 12px; flex-direction: row; gap: 5px; border-radius: 10px; }
+    .nav-btn .nav-icon { font-size: 15px; }
+    .nav-btn .nav-label { font-size: 12px; }
+    #chat-view { flex: 1; min-height: 0; }
+    header { padding: 9px 12px; }
+    #messages { padding: 12px; gap: 8px; }
+    .msg { max-width: 86%; }
+    .msg .bubble { font-size: 15px; padding: 8px 12px; }
+    .msg .bubble img { max-width: 180px; max-height: 200px; }
+    .msg.emoji-only .bubble { font-size: 120px; }
+    .bubble .big-emoji { font-size: 72px; }
+    #composer { padding: 8px; gap: 6px; }
+    #text { padding: 8px 12px; }
+    #emoji-btn, #board-btn { width: 34px; height: 34px; font-size: 15px; }
+    #send { width: 36px; height: 36px; font-size: 16px; }
+    #emoji-panel { left: 8px; right: 8px; }
+    .card { padding: 24px 18px; }
+    .card h1 { font-size: 21px; }
+  }
 </style>
 </head>
 <body>

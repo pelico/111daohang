@@ -146,7 +146,7 @@ curl "http://localhost:8787/cdn-cgi/handler/scheduled"
 - `tmjlchat.html` 密码存 `localStorage`、`/clear` 无鉴权、`/history` 明文轮询 → **P5**（需连同 `tm-api` 后端）
 - 聊天室基于公共 MQTT broker、主题可猜、无鉴权 → **P5**
 - 重复代码：`parse.js` 两份、Worker 内联单文件 → **P4**（`shared/` 合并）
-- 静态资源仍用手工 `?v=` 版本号（`_headers` 对 `/css/*`、`/core/*`、`/plugins/*`、`/script.js*`、`/yychat-chat/*`、`/tmjlchat.html*` 设为 immutable）→ **P6-5** 或每次发布递增（P3 起主资源统一为 `?v=20261227p3c`，改动任意资源须同步改 `index.html` 中的版本号）
+- 静态资源仍用手工 `?v=` 版本号（`_headers` 对 `/css/*`、`/core/*`、`/plugins/*`、`/script.js*`、`/yychat-chat/*`、`/tmjlchat.html*` 设为 immutable）→ **P6-5** 或每次发布递增（P3 起主资源统一为 `?v=20261228p3d`，改动任意资源须同步改 `index.html` 中的版本号）
 
 ---
 

@@ -212,6 +212,12 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 - 单测：`tests/manifest.test.js` 覆盖 `parseHash` / `resolveRoute` / 注册表字段与唯一性 / 分组与底栏自洽 / `index.html` 关键 id 与资源版本号。
 - 实测反馈修正（2026-12-27）：侧栏收起时隐藏 `.nav-item-label`（此前文字被裁切）；工作台统一间距变量 `--gap-card`（NAS 卡片网格 / 工作区网格 / `#nas-realtime-wrapper` 底距共用 20→14→10px）；设置弹窗补 `h3` 与 `.settings-hint` 间距（去掉负 margin）；天气摘要增补图标 / 体感 / 湿度条 / 更新时间，最近通知改为最近 4 条列表；主资源版本号 `?v=20261227p3b`。
 - 实测反馈修正（2026-12-27，NAS 卡片紧凑化）：`#nas-grid-container` 网格改为 `repeat(3, minmax(0, 1fr))` 一行三指标（≤480 隐藏瓦片图标、字号/间距再收紧）；卡片容器 padding 15px 20px → 10px 14px 12px；每张卡片 6 个指标瓦片（CPU+运行时长 / 内存 / 温度 / 存储 / 上传 / 下载，上传与下载拆为独立瓦片，避免长速率串被截断）；所有数值加 `title` 完整文本兜底；主资源版本号 `?v=20261227p3c`。
+- 实测反馈修正（2026-12-28，手机端聊天室 / 精灵语音内容页）：
+  - `css/core.css`：`.tab-content.iframe-tab.active` 的 `100dvh` 高度补 `100vh` 兜底（旧手机浏览器 / App 内置 WebView 不认 `dvh` 时整条声明被丢弃 → iframe 塌陷成 150px 细条）；`css/modules.css` 的 `.settings-modal` `90dvh` 同步补 `90vh`。
+  - `tmjlchat.html`（精灵语音）：`#msg-input` / `#person-select` 补 `min-width: 0`（flex 子项默认 `min-width: auto`，输入框按默认 20 字符宽度撑开把「发送」挤出容器），并加 `≤480px` 媒体查询收紧输入区、选择框、按钮 → 门户内 iframe 宽 300–370px 时「发送」完整可见。
+  - `yychat-chat/index.html`（聊天室）：加 `≤560px` 媒体查询 —— 左侧 76px 侧栏改为顶部工具条（聊天 / 离开），聊天区占满整宽；`#text` 补 `min-width: 0`；收紧气泡、输入区、大表情字号。
+  - `script.js`：新增 `initMobileMusicPlayerCollapse()` —— ≤767px 时第三方音乐播放器（myhkw，300px 宽 fixed 浮层）展开即自动点其自带收起按钮（`.switch-player`），音乐继续播放、左缘留把手，不再遮挡底栏与聊天 / 语音输入区；用户手动点过开关后不再自动收起。
+  - 版本号：`plugins/manifest.js` 两个 iframe 地址（`yychat-chat/index.html?v=`、`tmjlchat.html?v=`）与 `index.html` / `README.md` 主资源统一升为 `20261228p3d`（`_headers` 对两子页 immutable，必须换查询串才能让旧缓存失效）。
 
 
 ### 验收标准

@@ -58,12 +58,25 @@
             border-top: 1px solid #ddd; 
             align-items: center;
             flex-shrink: 0; 
+            min-width: 0;
             padding-bottom: max(10px, env(safe-area-inset-bottom)); 
         }
         
-        #person-select { padding: 0 5px; height: 40px; border: 1px solid #ddd; border-radius: 6px; background: #fff; max-width: 150px;}
-        #msg-input { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 16px; background: #fff; height: 40px; outline: none; }
+        #person-select { padding: 0 5px; height: 40px; border: 1px solid #ddd; border-radius: 6px; background: #fff; max-width: 150px; min-width: 0; flex: 0 1 auto; }
+        /* flex 子项默认 min-width:auto，输入框会按默认 20 字符宽度撑开 → 窄屏把「发送」挤出容器 */
+        #msg-input { flex: 1; min-width: 0; width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 16px; background: #fff; height: 40px; outline: none; }
         #send-btn { background: var(--primary); color: #fff; border: none; padding: 0 15px; border-radius: 6px; font-weight: bold; height: 40px; width: 70px; flex-shrink: 0;}
+
+        /* 手机端（门户内 iframe 宽度约 300–370px）：收紧输入区并允许选择框收缩，保证「发送」按钮完整可见 */
+        @media (max-width: 480px) {
+            #header { padding: 10px 12px; }
+            #chat-box { padding: 12px; gap: 10px; }
+            .message { font-size: 15px; padding: 9px 12px; max-width: 88%; }
+            #input-area { padding: 8px; gap: 6px; }
+            #person-select { max-width: 86px; padding: 0 2px; font-size: 14px; }
+            #msg-input { padding: 8px 10px; font-size: 15px; }
+            #send-btn { width: 56px; padding: 0 6px; font-size: 14px; }
+        }
     </style>
 </head>
 <body>

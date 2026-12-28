@@ -1556,6 +1556,37 @@ document.addEventListener('DOMContentLoaded', function() {
         };
     }
 
+    // ---- 手机端自动收起第三方音乐播放器（myhkw） ----
+    // 该播放器是 300px 宽的 fixed 浮层（z-index 极大），在 ≤767px 手机上会盖住底栏与
+    // 聊天室 / 精灵语音 iframe 内容页底部的输入区。这里只在其展开（.myhkshow）时
+    // 点它自带的收起按钮（.switch-player）：音乐继续播放、左缘保留一个小把手；
+    // 用户手动点过开关后（isTrusted 的真实点击）不再自动收起。
+    function initMobileMusicPlayerCollapse() {
+        if (typeof window.matchMedia !== 'function' || !window.matchMedia('(max-width: 767px)').matches) return;
+        let userControlled = false;
+        let attempts = 0;
+        let ticks = 0;
+        document.addEventListener('click', (e) => {
+            const t = e.target;
+            if (e.isTrusted && t && typeof t.closest === 'function' && t.closest('#myhkplayer .switch-player')) userControlled = true;
+        }, true);
+        const timer = setInterval(() => {
+            ticks++;
+            if (userControlled) { clearInterval(timer); return; }
+            const player = document.getElementById('myhkplayer');
+            if (player && player.classList.contains('myhkshow')) {
+                // 首次点击可能早于播放器脚本完成初始化（未绑定事件），故最多连续尝试 6 次
+                if (attempts < 6) {
+                    const sw = player.querySelector('.switch-player');
+                    if (sw) { attempts++; try { sw.click(); } catch (e) {} }
+                }
+            } else if (player) {
+                attempts = 0;
+            }
+            if (ticks > 60) clearInterval(timer); // 最多观察 30s（播放器脚本异步注入）
+        }, 500);
+    }
+
     // --- 主应用初始化 ---
     function initialize() {
         updateTime();
@@ -1563,6 +1594,7 @@ document.addEventListener('DOMContentLoaded', function() {
         countSites();
         nasModule = initNasModule(); // 先初始化 NAS 模块句柄（弹窗/轮询启停）
         initRouter();                 // 再启动路由：按 hash 激活视图并触发生命周期
+        initMobileMusicPlayerCollapse();
         const refreshBtn = document.getElementById('refresh-notifications-btn');
         if (refreshBtn) refreshBtn.addEventListener('click', fetchNotifications);
     }
