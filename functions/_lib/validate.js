@@ -71,6 +71,12 @@ export function validateMetricsUrl(raw, env) {
 	return { ok: true, url: clean.toString(), host };
 }
 
+// 设备管理用 ID（登记/注销）：小写字母数字与 _ . -，1–64 位（与 device-id.js 生成规则一致）
+export const DEVICE_ID_RE = /^[a-z0-9_.-]{1,64}$/;
+export function isValidDeviceId(id) {
+	return typeof id === 'string' && DEVICE_ID_RE.test(id);
+}
+
 // 统一对外错误文案，不回显内部细节
 export const ERROR_TEXT = {
 	url_required: '请填写 metrics 地址',
@@ -81,8 +87,10 @@ export const ERROR_TEXT = {
 	host_not_allowed: '该地址不在允许的主机范围内',
 	too_many_devices: '设备数量已达上限，请先删除不用的设备',
 	invalid_json: '请求格式不正确',
+	device_id_required: '设备标识不合法',
 	device_not_found: '设备不存在',
 	storage_unavailable: '存储暂不可用，请稍后重试',
+	method_not_allowed: '请求方法不支持',
 	admin_token_required: '请先配置 SITE_API_TOKEN 再执行该操作',
 	migration_required: '请先执行数据库迁移（migrations/0002）',
 };

@@ -3,29 +3,13 @@
 // 关键：只读 KV 决定抓哪些源、抓完即返回，**不写 KV / 不写 D1**，避免高频轮询撞穿免费写入额度。
 // 鉴权：SITE_API_TOKEN（Bearer）或 Worker 的 X-Ingest-Token（可选，未配置时保持开放以兼容）。
 import { parseVmMetrics } from '../../_lib/parse.js';
+import { clampPct, sanitizeTemp } from '../../_lib/sanitize.js';
 import { json } from '../../_lib/http.js';
 import { checkAuth } from '../../_lib/auth.js';
 import { listRegistry } from '../../_lib/store.js';
 
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // node_exporter 文本通常几十 KB，2MB 足够
-// 物理合理性上限（与 ingest 一致）：温度合理范围
-const TEMP_MIN = -20, TEMP_MAX = 120;
-
-// 百分比 clamp 到 [0,100]；非法返回 null
-function clampPct(v) {
-	if (v == null || !Number.isFinite(v)) return null;
-	return Math.round(Math.max(0, Math.min(100, v)) * 10) / 10;
-}
-
-// 温度校验：先按摄氏度；超出可能为毫摄氏度，÷1000 后若合理则采纳；否则视为异常
-function sanitizeTemp(v) {
-	if (v == null || !Number.isFinite(v)) return null;
-	if (v >= TEMP_MIN && v <= TEMP_MAX) return Math.round(v * 10) / 10;
-	const c = v / 1000;
-	if (c >= TEMP_MIN && c <= TEMP_MAX) return Math.round(c * 10) / 10;
-	return null;
-}
 
 export async function onRequestGet(ctx) {
 	const env = ctx.env;

@@ -1,4 +1,5 @@
-// 统一 HTTP 帮助函数：JSON 响应、方法校验、CORS（仅白名单来源回 ACAO，同源请求无需 CORS）
+// 统一 HTTP 帮助函数：JSON 响应、统一错误体、方法校验、CORS（仅白名单来源回 ACAO，同源请求无需 CORS）
+import { errorMessage } from './validate.js';
 
 export function json(obj, status = 200, headers = {}) {
 	return new Response(JSON.stringify(obj), {
@@ -11,8 +12,18 @@ export function json(obj, status = 200, headers = {}) {
 	});
 }
 
+// 统一业务错误体：{ ok:false, error:<code>, message:<对外文案> }（文案集中在 validate.ERROR_TEXT）
+export function errorResponse(code, status = 400, headers = {}) {
+	return json({ ok: false, error: code, message: errorMessage(code) }, status, headers);
+}
+
 export function methodNotAllowed(allow) {
 	return json({ ok: false, error: 'method_not_allowed' }, 405, { Allow: allow });
+}
+
+// CORS 预检统一响应（204 + 白名单 CORS 头）
+export function preflight(request, env) {
+	return new Response(null, { status: 204, headers: corsHeaders(request, env) });
 }
 
 // 边缘缓存（P2-3）：仅 GET 且 200 响应写 caches.default，替代 KV cacheTtl。
@@ -55,7 +66,7 @@ export function corsHeaders(request, env) {
 	if (!list.includes(origin)) return { Vary: 'Origin' };
 	return {
 		'Access-Control-Allow-Origin': origin,
-		'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+		'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
 		'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Ingest-Token',
 		'Access-Control-Max-Age': '86400',
 		Vary: 'Origin',

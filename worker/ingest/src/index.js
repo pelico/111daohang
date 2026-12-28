@@ -5,156 +5,19 @@
  * 阶段 1：单设备跑通。优先读 vars.METRICS_URL；为空时回退读 KV device:list（多源，阶段3）。
  * 计数器用 BigInt 处理，避免 uint64 绕回 / 精度丢失；boot_time 变化则重置速率基准。
  */
-/**
- * 解析 node_exporter 文本格式（Prometheus exposition）关键指标。
- * 内联在 index.js 中，保证 Dashboard「编辑代码」单文件即可部署。
- * - 计数器以字符串/BigInt 保留，避免 uint64(>2^53) 精度丢失与绕回误判。
- * - 只解析所需行，降低解析开销。
- */
-const IGNORED_IFACE = /^(lo|veth|docker0|tailscale0)/;
-const PSEUDO_FS = /^(tmpfs|devtmpfs|overlay|squashfs|proc|sysfs|cgroup|cgroup2|mqueue|devpts|fuse\.lxcfs|nsfs|autofs|binfmt_misc|rpc_pipefs|9p|ceph|fuse\.overlayfs)/;
-
-function parseVmMetrics(text) {
-	const out = {
-		hostname: null,
-		bootTime: 0,
-		cpu: { idle: 0, idleValid: false, total: 0 },
-		memTotal: 0, memAvail: 0,
-		memPct: null,
-		temp: null,
-		net: { recv: 0n, sent: 0n },
-		fs: { total: 0, avail: 0 },
-	};
-
-	const netRaw = {};
-	const fsRaw = {};
-
-	for (const line of text.split('\n')) {
-		if (!line || line.charCodeAt(0) === 35) continue;
-
-		if (!out.hostname && line.startsWith('node_uname_info')) {
-			const m = line.match(/nodename="([^"]+)"/);
-			if (m) out.hostname = m[1];
-			continue;
-		}
-		if (out.bootTime === 0 && line.startsWith('node_boot_time_seconds')) {
-			out.bootTime = toNumber(line, 0);
-			continue;
-		}
-		if (line.startsWith('node_cpu_seconds_total')) {
-			const mode = line.match(/mode="([^"]+)"/);
-			const v = toNumber(line, 0);
-			out.cpu.total += v;
-			if (mode) {
-				if (mode[1] === 'idle') { out.cpu.idle += v; out.cpu.idleValid = true; }
-			}
-			continue;
-		}
-		if (line.startsWith('node_network_receive_bytes_total') || line.startsWith('node_network_transmit_bytes_total')) {
-			const dev = line.match(/device="([^"]+)"/);
-			const v = toBig(line, 0n);
-			if (dev) {
-				const d = dev[1];
-				if (!netRaw[d]) netRaw[d] = { recv: 0n, sent: 0n };
-				if (line.startsWith('node_network_receive_bytes_total')) netRaw[d].recv = v;
-				else netRaw[d].sent = v;
-			}
-			continue;
-		}
-		if (line.startsWith('node_memory_MemTotal_bytes')) { out.memTotal = toNumber(line); continue; }
-		if (line.startsWith('node_memory_MemAvailable_bytes')) { out.memAvail = toNumber(line); continue; }
-		if (out.temp === null && (line.startsWith('node_thermal_zone_temp') || line.startsWith('node_hwmon_temp_input'))) {
-			out.temp = toNumber(line);
-		}
-		if (line.startsWith('node_filesystem_size_bytes') || line.startsWith('node_filesystem_avail_bytes')) {
-			const ft = line.match(/fstype="([^"]+)"/);
-			if (ft && PSEUDO_FS.test(ft[1])) continue;
-			const mp = line.match(/mountpoint="([^"]+)"/);
-			if (!mp) continue;
-			const mountpoint = mp[1];
-			if (!fsRaw[mountpoint]) fsRaw[mountpoint] = { total: 0, avail: 0 };
-			if (line.startsWith('node_filesystem_size_bytes')) fsRaw[mountpoint].total = toNumber(line, 0);
-			else fsRaw[mountpoint].avail = toNumber(line, 0);
-			continue;
-		}
-	}
-
-	const WAN_IFACE = /^(eth|enp|ens|eno|wl|wlan)\d/;
-	const nonIgnored = Object.keys(netRaw).filter(d => !IGNORED_IFACE.test(d));
-	const wanSet = nonIgnored.filter(d => WAN_IFACE.test(d));
-	for (const d of (wanSet.length ? wanSet : nonIgnored)) {
-		out.net.recv += netRaw[d].recv;
-		out.net.sent += netRaw[d].sent;
-	}
-
-	const rootFs = fsRaw['/'];
-	let bestFs = rootFs || null;
-	if (!bestFs) {
-		for (const mp of Object.keys(fsRaw)) {
-			if (!bestFs || fsRaw[mp].total > bestFs.total) bestFs = fsRaw[mp];
-		}
-	}
-	if (bestFs && bestFs.total > 0) {
-		out.fs = { total: bestFs.total, avail: bestFs.avail };
-	}
-
-	if (out.memTotal > 0) {
-		const used = out.memTotal - out.memAvail;
-		out.memPct = (100 * used) / out.memTotal;
-	}
-	return out;
-}
-
-function toBig(line, fallback = 0n) {
-	const sp = line.lastIndexOf(' ');
-	const s = (sp >= 0 ? line.slice(sp + 1) : line).trim();
-	if (!s) return fallback;
-	try {
-		return bigIntFromMetric(s);
-	} catch (e) { return fallback; }
-}
-
-function bigIntFromMetric(s) {
-	let neg = false, exp = 0;
-	s = s.trim();
-	if (s[0] === '-') { neg = true; s = s.slice(1); }
-	else if (s[0] === '+') { s = s.slice(1); }
-	const e = s.search(/[eE]/);
-	if (e !== -1) { exp = parseInt(s.slice(e + 1), 10) || 0; s = s.slice(0, e); }
-	const dot = s.indexOf('.');
-	let intPart = s, frac = '';
-	if (dot !== -1) { intPart = s.slice(0, dot); frac = s.slice(dot + 1); }
-	let digits = intPart + frac;
-	const shift = exp - frac.length;
-	if (shift >= 0) {
-		digits += '0'.repeat(shift);
-	} else {
-		const cut = -shift;
-		if (cut >= digits.length) return 0n;
-		digits = digits.slice(0, digits.length - cut);
-	}
-	const v = BigInt(digits || '0');
-	return neg ? -v : v;
-}
-
-function toNumber(line, fallback = 0) {
-	const sp = line.lastIndexOf(' ');
-	const s = sp >= 0 ? line.slice(sp + 1) : line;
-	const v = parseFloat(s);
-	return Number.isFinite(v) ? v : fallback;
-}
+// P4-3：解析 / 设备 ID / 数值清洗统一来自 shared/（与 Pages Functions 共用，wrangler deploy 打包）
+import { parseVmMetrics } from '../../../shared/parse.js';
+import { deviceIdFor } from '../../../shared/device-id.js';
+import { clampPct, sanitizeTemp, safeRate, round, MAX_NET_BPS } from '../../../shared/sanitize.js';
+import { resolveJobs } from './schedules.js';
 
 // 抽取一个 metrics 源的速度基准：请求超时，防止一个源卡死整体
 const FETCH_TIMEOUT_MS = 15000;
 // 历史采样在 D1 的保留天数（与每日清理 Cron 对齐，仅作写前兜底）
 const RETENTION_DAYS = 30;
-// 每日清理 Cron（UTC 03:00，与采样 Cron 错峰）：wrangler.toml crons 第二条
-const DAILY_CRON = '0 3 * * *';
 // ingest_runs 仅保留最近 N 条（随每日清理裁剪）
 const INGEST_RUNS_KEEP = 200;
-// 物理上限：网络速率 > 5GB/s（≈40Gbps）视为"不可能"读数，丢弃；温度合理范围
-const MAX_NET_BPS = 5e9;
-const TEMP_MIN = -20, TEMP_MAX = 120;
+// Cron 注册表见 ./schedules.js（P4-5）：scheduled 只按 event.cron 分发，写预算见 estimateDailyWrites()
 
 let lastRun = 0;
 
@@ -172,29 +35,61 @@ async function fetchSource(url, signal) {
 }
 
 export default {
+	// P4-5：按 ./schedules.js 的注册表分发
+	// 免费档账号级 cron 触发器上限 5 条，wrangler.toml 默认只配一条 */30；
+	// UTC 03:00 的轮次由注册表追加 dailyCleanup（先清理再采样）；若另配 0 3 * * * 则单独执行清理。
 	async scheduled(event, env, ctx) {
-		// P2-4：每日清理（UTC 03:00）
-		// 免费档账号级 cron 触发器上限 5 条，默认只配一条 */30；UTC 03:00 的轮次内联执行 dailyCleanup 后再继续采样。
-		// 若另配了独立的 0 3 * * * 触发器（event.cron === DAILY_CRON）则单独执行后直接返回，不跑采样。
-		if (event && event.cron === DAILY_CRON) {
-			try {
-				await dailyCleanup(env);
-			} catch (e) {
-				console.error('dailyCleanup failed', e);
-			}
+		const cron = event && event.cron;
+		const jobs = resolveJobs(cron, event && event.scheduledTime);
+		if (!jobs.length) {
+			console.warn(`scheduled: 未注册的 cron「${cron}」，跳过本轮`);
 			ctx.waitUntil(Promise.resolve());
 			return;
 		}
-		if (event && event.cron === '*/30 * * * *') {
-			const slot = new Date(Number(event.scheduledTime) || Date.now());
-			if (slot.getUTCHours() === 3 && slot.getUTCMinutes() === 0) {
-				try {
-					await dailyCleanup(env);
-				} catch (e) {
-					console.error('dailyCleanup failed', e);
-				}
+		for (const name of jobs) {
+			const job = JOBS[name];
+			if (typeof job !== 'function') {
+				console.error(`scheduled: 未注册的任务「${name}」`);
+				continue;
+			}
+			try {
+				await job(env, ctx, event);
+			} catch (e) {
+				console.error(`scheduled[${name}] 执行失败`, e);
 			}
 		}
+		ctx.waitUntil(Promise.resolve());
+	},
+
+	async fetch(request, env) {
+		const url = new URL(request.url);
+		if (url.pathname === '/health') {
+			try {
+				const st = await readLastRun(env);
+				if (!st) return json({ ts: 0, ok: false, durationMs: null, results: [] });
+				return json({ ts: st.ts, ok: st.ok, durationMs: st.durationMs, results: st.results });
+			} catch (e) {
+				return json({ ts: 0, ok: false, results: [], error: 'health_unavailable' }, 500);
+			}
+		}
+		return json({ ok: true, hello: 'nas-ingest' });
+	},
+};
+
+// 任务注册表（P4-5）：名字 → 执行函数，名称与 schedules.js 的 jobs 对应
+const JOBS = {
+	dailyCleanup: async (env) => {
+		try {
+			await dailyCleanup(env);
+		} catch (e) {
+			console.error('dailyCleanup failed', e);
+		}
+	},
+	sample: runSampleRound,
+};
+
+// 采样轮次（原 scheduled 主体）：经 probe 取数 → 写 D1（samples/devices + P2 表）→ 状态记录/告警
+async function runSampleRound(env) {
 		const started = Date.now();
 		const results = [];
 		// 优先走 Pages probe 取数：NAS 源站/WAF 会拒绝 Worker 出口（HTTP 403）
@@ -290,23 +185,7 @@ export default {
 		if (errors.length > 0) {
 			try { await maybeAlert(env, errors, nowSec); } catch (e) { console.error('告警发送异常', e); }
 		}
-		ctx.waitUntil(Promise.resolve());
-	},
-
-	async fetch(request, env) {
-		const url = new URL(request.url);
-		if (url.pathname === '/health') {
-			try {
-				const st = await readLastRun(env);
-				if (!st) return json({ ts: 0, ok: false, durationMs: null, results: [] });
-				return json({ ts: st.ts, ok: st.ok, durationMs: st.durationMs, results: st.results });
-			} catch (e) {
-				return json({ ts: 0, ok: false, results: [], error: 'health_unavailable' }, 500);
-			}
-		}
-		return json({ ok: true, hello: 'nas-ingest' });
-	},
-};
+}
 
 // 读取最近一轮采集状态：D1 ingest_runs 优先；无表/无记录回退 KV ingest:last_status（双写窗口内兼容）
 async function readLastRun(env) {
@@ -703,45 +582,8 @@ async function deviceIdForUrl(env, url, hostname) {
 	return deviceIdFor(url, hostname);
 }
 
-function deviceIdFor(url, hostname) {
-	const sanitize = s => s.toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
-	if (hostname && !/^(node_exporter|localhost|docker|gateway|unraid)$/i.test(hostname)) {
-		const clean = sanitize(hostname);
-		if (clean) return clean;
-	}
-	const h = sanitize(new URL(url).hostname);
-	return h.split('.')[0] || h;
-}
-
-// 用原始计数差值算速率（B/s）；异常（绕回/为负/超物理上限）返回 0，不污染图表
-function safeRate(curStr, prevStr, dtSec) {
-	try {
-		const cur = BigInt(curStr), prev = BigInt(prevStr);
-		if (cur < prev) return 0;
-		const diff = cur - prev;
-		const perSec = Number(diff) / dtSec;   // Number 转换在速率量级下安全
-		if (!Number.isFinite(perSec) || perSec < 0 || perSec > MAX_NET_BPS) return 0;
-		return perSec;
-	} catch (e) { return 0; }
-}
-
-// 百分比 clamp 到 [0,100]；非法返回 null
-function clampPct(v) {
-	if (v == null || !Number.isFinite(v)) return null;
-	return round(Math.max(0, Math.min(100, v)), 1);
-}
-
-// 温度合理性校验：先按摄氏度判断；超出范围可能为毫摄氏度（node_exporter 常见），÷1000 后若合理则采纳；否则视为传感器异常
-function sanitizeTemp(v) {
-	if (v == null || !Number.isFinite(v)) return null;
-	if (v >= TEMP_MIN && v <= TEMP_MAX) return round(v, 1);
-	const c = v / 1000;
-	if (c >= TEMP_MIN && c <= TEMP_MAX) return round(c, 1);
-	return null;
-}
-
 async function addToDeviceList(env, deviceId, url) {
-	// 写入元数据，保证前端 /api/nas/index 能拿到 url（否则设备会被过滤掉）
+	// 写入元数据，保证前端设备列表接口（/api/nas/devices，旧 /api/nas/index）能拿到 url（否则设备会被过滤掉）
 	if (url) {
 		const meta = (await env.KV.get(`dev:meta:${deviceId}`, 'json')) || {};
 		if (meta.url !== url) {
@@ -791,11 +633,6 @@ export async function dailyCleanup(env) {
 	}
 }
 
-function round(n, p = 2) {
-	const f = Math.pow(10, p);
-	return Math.round(n * f) / f;
-}
-
 function json(obj, status = 200) {
 	return new Response(JSON.stringify(obj), {
 		status,
@@ -803,5 +640,5 @@ function json(obj, status = 200) {
 	});
 }
 
-// 具名导出仅供单测校验「Worker 内联副本 == functions/_lib/parse.js」（Dashboard 单文件部署不受影响）
+// 具名导出仅供单测校验：Worker 与 functions/_lib 复用 shared/ 同一实现（防漂移回归）
 export { parseVmMetrics, deviceIdFor, safeRate, clampPct, sanitizeTemp };
