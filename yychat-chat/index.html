@@ -6,7 +6,7 @@
 <title>即时聊天室</title>
 <style>
   :root {
-    --bg: #f5f7fa;
+    --bg: #f5f5f5;
     --panel: #ffffff;
     --panel-2: #e8f0fe;
     --border: #e0e0e0;
@@ -23,8 +23,8 @@
   html, body { height: 100%; margin: 0; }
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
-    background: linear-gradient(135deg, #1a2980 0%, #26d0ce 100%);
-    background-attachment: fixed;
+    /* 与精灵语音（tmjlchat.html）一致的浅色底：内部不再使用蓝色渐变 */
+    background: var(--bg);
     color: var(--text);
     overflow: hidden;
   }
@@ -33,9 +33,9 @@
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px;
   }
   .card {
-    width: 100%; max-width: 420px; background: rgba(255, 255, 255, .95);
-    backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.3);
-    border-radius: 16px; padding: 32px 26px; box-shadow: 0 8px 32px rgba(0,0,0,.2);
+    width: 100%; max-width: 420px; background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 16px; padding: 32px 26px; box-shadow: 0 8px 24px rgba(0,0,0,.08);
   }
   .card h1 { margin: 0 0 6px; font-size: 24px; text-align: center;
     background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
@@ -55,40 +55,30 @@
   .btn:disabled { opacity: .5; cursor: not-allowed; }
   .hint { font-size: 11px; color: var(--muted); text-align: center; margin-top: 14px; line-height: 1.6; }
 
-  #app { display: none; flex-direction: row; height: 100%; }
+  #app { display: none; flex-direction: column; height: 100%; }
   #app.show { display: flex; }
 
-  #sidebar {
-    width: 76px; flex-shrink: 0; background: rgba(255,255,255,.92);
-    border-right: 1px solid rgba(0,0,0,.08); display: flex; flex-direction: column;
-    align-items: center; padding: 14px 0 10px; gap: 6px; z-index: 5;
-  }
-  .nav-btn {
-    width: 58px; height: 58px; border-radius: 14px; border: none; cursor: pointer;
-    background: transparent; color: var(--muted); display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 2px; transition: all .2s;
-  }
-  .nav-btn .nav-icon { font-size: 22px; line-height: 1; }
-  .nav-btn .nav-label { font-size: 10px; line-height: 1; }
-  .nav-btn.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
-  .nav-btn:active { transform: scale(.92); }
-  .sidebar-spacer { flex: 1; }
-
+  /* 侧边栏已去掉：离开入口收进 header 右侧 */
   #chat-view { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
   header {
     display: flex; align-items: center; gap: 10px; padding: 12px 16px;
-    background: rgba(255,255,255,.85); backdrop-filter: blur(10px); border-bottom: 1px solid rgba(0,0,0,.08);
+    background: #ededed; border-bottom: 1px solid #ddd;
   }
   header .room-info { flex: 1; min-width: 0; }
   header .room-name { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   header .room-meta { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .leave-btn {
+    flex-shrink: 0; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: #fff; color: var(--muted); font-size: 12px; cursor: pointer; line-height: 1.2;
+  }
+  .leave-btn:active { transform: scale(.95); background: #f0f0f0; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
   .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
   .dot.off { background: var(--err); }
   .icon-btn {
     width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--border);
-    background: rgba(255,255,255,.7); color: var(--text); cursor: pointer; font-size: 16px; display: flex; align-items: center; justify-content: center;
+    background: #fff; color: var(--text); cursor: pointer; font-size: 16px; display: flex; align-items: center; justify-content: center;
   }
   .icon-btn:active { transform: scale(.92); }
 
@@ -138,13 +128,14 @@
   }
 
   .sys {
-    align-self: center; font-size: 12px; color: var(--muted); background: rgba(255,255,255,.8);
+    align-self: center; font-size: 12px; color: var(--muted); background: #fff;
+    border: 1px solid var(--border);
     padding: 4px 12px; border-radius: 12px; margin: 4px 0;
   }
 
   #composer {
     display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px;
-    background: rgba(255,255,255,.85); backdrop-filter: blur(10px); border-top: 1px solid rgba(0,0,0,.08);
+    background: #f7f7f7; border-top: 1px solid #ddd;
     position: relative;
   }
   #emoji-btn { flex-shrink: 0; }
@@ -226,19 +217,11 @@
   #messages::-webkit-scrollbar, #emoji-panel::-webkit-scrollbar, #board-emoji-bar::-webkit-scrollbar { width: 6px; height: 6px; }
   #messages::-webkit-scrollbar-thumb, #emoji-panel::-webkit-scrollbar-thumb, #board-emoji-bar::-webkit-scrollbar-thumb { background: rgba(26,115,232,.35); border-radius: 3px; }
 
-  /* 手机端（门户内 iframe 宽度约 300–370px）：左侧 76px 侧栏改为顶部工具条，聊天区占满整宽 */
+  /* 手机端（门户内 iframe 宽度约 300–370px）：收紧间距，聊天区占满整宽（无侧栏） */
   @media (max-width: 560px) {
-    #app { flex-direction: column; }
-    #sidebar {
-      width: 100%; flex-direction: row; align-items: center; justify-content: flex-start;
-      padding: 5px 8px; gap: 6px; border-right: none; border-bottom: 1px solid rgba(0,0,0,.08);
-    }
-    .sidebar-spacer { flex: 1; }
-    .nav-btn { width: auto; height: 34px; padding: 0 12px; flex-direction: row; gap: 5px; border-radius: 10px; }
-    .nav-btn .nav-icon { font-size: 15px; }
-    .nav-btn .nav-label { font-size: 12px; }
-    #chat-view { flex: 1; min-height: 0; }
     header { padding: 9px 12px; }
+    .leave-btn { padding: 5px 10px; }
+    #chat-view { flex: 1; min-height: 0; }
     #messages { padding: 12px; gap: 8px; }
     .msg { max-width: 86%; }
     .msg .bubble { font-size: 15px; padding: 8px 12px; }
@@ -275,22 +258,13 @@
 </div>
 
 <div id="app">
-  <nav id="sidebar">
-    <button class="nav-btn active" data-view="chat" title="聊天室">
-      <span class="nav-icon">💬</span><span class="nav-label">聊天</span>
-    </button>
-    <div class="sidebar-spacer"></div>
-    <button class="nav-btn" id="leave-btn" title="离开">
-      <span class="nav-icon">✕</span><span class="nav-label">离开</span>
-    </button>
-  </nav>
-
   <div id="chat-view">
     <header>
       <div class="room-info">
         <div class="room-name" id="room-name">lobby</div>
         <div class="room-meta"><span class="dot" id="status-dot"></span><span id="status-text">连接中…</span></div>
       </div>
+      <button class="leave-btn" id="leave-btn" title="离开房间">离开</button>
     </header>
 
     <div id="messages"></div>

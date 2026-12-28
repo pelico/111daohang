@@ -146,7 +146,7 @@ curl "http://localhost:8787/cdn-cgi/handler/scheduled"
 - `tmjlchat.html` 密码存 `localStorage`、`/clear` 无鉴权、`/history` 明文轮询 → **P5**（需连同 `tm-api` 后端）
 - 聊天室基于公共 MQTT broker、主题可猜、无鉴权 → **P5**
 - ~~重复代码：`parse.js` 两份、Worker 内联单文件~~ → **P4-3 已收口**：唯一实现在 `shared/{parse,device-id,sanitize}.js`，Functions 转发导出、Worker 直接 import（代价：Worker 需 `wrangler deploy` 打包部署）
-- 静态资源仍用手工 `?v=` 版本号（`_headers` 对 `/css/*`、`/core/*`、`/plugins/*`、`/script.js*`、`/yychat-chat/*`、`/tmjlchat.html*` 设为 immutable）→ **P6-5** 或每次发布递增（P4-2 起主资源统一为 `?v=20261228p4b`，改动任意资源须同步改 `index.html` 中的版本号与 `plugins/manifest.js` 两个 iframe 地址）
+- 静态资源仍用手工 `?v=` 版本号（`_headers` 对 `/css/*`、`/core/*`、`/plugins/*`、`/script.js*`、`/yychat-chat/*`、`/tmjlchat.html*` 设为 immutable）→ **P6-5** 或每次发布递增（P4-2 起主资源统一为 `?v=20261228p4c`，改动任意资源须同步改 `index.html` 中的版本号与 `plugins/manifest.js` 两个 iframe 地址）
 
 ---
 

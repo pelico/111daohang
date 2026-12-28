@@ -218,6 +218,11 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
   - `yychat-chat/index.html`（聊天室）：加 `≤560px` 媒体查询 —— 左侧 76px 侧栏改为顶部工具条（聊天 / 离开），聊天区占满整宽；`#text` 补 `min-width: 0`；收紧气泡、输入区、大表情字号。
   - `script.js`：新增 `initMobileMusicPlayerCollapse()` —— ≤767px 时第三方音乐播放器（myhkw，300px 宽 fixed 浮层）展开即自动点其自带收起按钮（`.switch-player`），音乐继续播放、左缘留把手，不再遮挡底栏与聊天 / 语音输入区；用户手动点过开关后不再自动收起。
   - 版本号：`plugins/manifest.js` 两个 iframe 地址（`yychat-chat/index.html?v=`、`tmjlchat.html?v=`）与 `index.html` / `README.md` 主资源统一升为 `20261228p3d`（`_headers` 对两子页 immutable，必须换查询串才能让旧缓存失效）。
+- 实测反馈修正（2026-12-28，聊天室去侧栏 + 浅色底）：
+  - `yychat-chat/index.html`：删除 `#sidebar`（76px 左侧栏 / ≤560px 顶部工具条）及 `.nav-btn*` 样式，`#app` 改为纵向单列，`#chat-view` 占满整宽；「离开」入口收进 header 右侧（`#leave-btn`，JS 绑定不变），点「离开」仍回到登录 gate。
+  - 内部配色对齐精灵语音（`tmjlchat.html`）：body `#f5f5f5`（去掉 `#1a2980→#26d0ce` 渐变）、header `#ededed` + `#ddd` 下边框、`#messages` 透明、`#composer` `#f7f7f7` + `#ddd` 上边框、`.sys` 白底细边框、`.icon-btn` 白底；登录卡片改白底细边框 + 浅阴影（去掉 backdrop-filter）；气泡仍为「自己渐变 / 对方白底细边框」。
+  - 版本号：主资源与 `plugins/manifest.js` 两个 iframe 地址统一升为 `20261228p4c`（`_headers` 对 `/yychat-chat/*` immutable，必须换查询串）。
+  - 验证：无头 Edge + CDP 7/7（#sidebar 不存在、聊天区宽=视口宽无横向溢出、body/header/messages/composer 背景色符合预期、离开按钮在 header 可见且点击回到 gate、桌面 1440 正常）；截图 `.shots/chat-fix-390.png` / `chat-fix-1440.png`。
 
 
 ### 验收标准
