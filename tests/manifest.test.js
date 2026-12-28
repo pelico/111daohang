@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import '../core/route.js';
 import '../plugins/manifest.js';
 
@@ -84,4 +84,21 @@ test('manifest: 静态资源带版本号，避免 immutable 缓存陈旧', () =>
 	const refs = html.match(/(?:src|href)="(?:css\/|core\/|plugins\/|script\.js)[^"]*"/g) || [];
 	assert.ok(refs.length >= 5, '应引用 css/core、css/modules、core/route、plugins/manifest、script.js');
 	for (const ref of refs) assert.ok(/\?v=/.test(ref), `缺少 ?v= 版本号: ${ref}`);
+});
+
+test('P4-1: 基础层与插件脚本独立成文件并被 index.html 引用', () => {
+	const files = [
+		'core/util.js', 'core/plugins.js',
+		'plugins/links/index.js', 'plugins/notifications/index.js', 'plugins/weather/index.js',
+		'plugins/monitor/index.js', 'plugins/nas/index.js', 'plugins/chat/index.js',
+		'plugins/voice/index.js', 'plugins/home/index.js'
+	];
+	for (const f of files) {
+		assert.ok(existsSync(new URL('../' + f, import.meta.url)), `缺少文件: ${f}`);
+		assert.ok(html.includes(`src="${f}?v=`), `index.html 未引用: ${f}`);
+	}
+	// 脚本顺序：util / plugins 在功能插件之前，script.js 最后
+	assert.ok(html.indexOf('core/util.js') < html.indexOf('plugins/links/index.js'));
+	assert.ok(html.indexOf('core/plugins.js') < html.indexOf('plugins/links/index.js'));
+	assert.ok(html.indexOf('plugins/home/index.js') < html.indexOf('src="script.js'));
 });

@@ -32,7 +32,7 @@ flowchart LR
 
 | 模块 | 位置 | 说明 |
 |---|---|---|
-| 主面板 | `index.html` `script.js` `core/route.js` `plugins/manifest.js` `css/core.css` `css/modules.css` `_headers` | P3 起为「外壳 + hash 路由 + 注册表驱动」：侧栏（≥1024）/ 顶部标签栏（768–1023）/ 底部导航（≤767）均由 `plugins/manifest.js` 生成；`script.js` 单闭包，含路由、NAS 轮询（仅工作台激活且页面可见时启停）、图表、设置弹层（接口令牌注入）；旧布局开关 `?legacy=1` / `LEGACY_TABS=1` |
+| 主面板 | `index.html` `script.js` `core/route.js` `core/util.js` `core/plugins.js` `plugins/manifest.js` `plugins/*/index.js` `css/core.css` `css/modules.css` `_headers` | P4-1 起为「外壳 + 注册表 + 功能插件」：侧栏（≥1024）/ 顶部标签栏（768–1023）/ 底部导航（≤767）均由 `plugins/manifest.js` 生成；`script.js` 只保留路由、导航、iframe 懒加载与 `postMessage`、设置弹层路由、播放器收起；工具收口到 `core/util.js`（`AppCore`），业务模块在 `plugins/{links,notifications,weather,monitor,nas,chat,voice,home}/index.js`（通过 `AppPlugins.register` 注册，`ctx` 注入 `core/api/ui/charts/frame/route/state`）；NAS 轮询仅工作台激活且页面可见时启停；旧布局开关 `?legacy=1` / `LEGACY_TABS=1` |
 | NAS 同源接口 | `functions/api/nas/*.js` `functions/_lib/{parse,auth,validate,http,store}.js` | `index` `probe` `realtime` `history` `register` `unregister`；`probe` 只读、不写库；P2 起读 D1 优先、回退 KV，`index`/`realtime` 边缘缓存 20s |
 | 管理与健康检查 | `functions/api/health.js` `functions/api/admin/backfill.js` | `GET /api/health` 公开聚合健康；`POST /api/admin/backfill` 一次性 KV→D1 回填（需 `SITE_API_TOKEN`） |
 | 采集 Worker | `worker/ingest/src/index.js` `wrangler.toml` | 每 30 分钟经 Pages `probe` 取数，BigInt 差分算速率；写 D1（samples/devices + P2 表）并保留 KV 双写窗口；在 UTC 03:00 的 30 分钟轮次内联执行清理与 `ingest_runs` 裁剪（免费档账号级 cron 上限 5 条，只配一条 cron）；可选 `ALERT_WEBHOOK` 失败告警（1 小时防抖） |
@@ -146,7 +146,7 @@ curl "http://localhost:8787/cdn-cgi/handler/scheduled"
 - `tmjlchat.html` 密码存 `localStorage`、`/clear` 无鉴权、`/history` 明文轮询 → **P5**（需连同 `tm-api` 后端）
 - 聊天室基于公共 MQTT broker、主题可猜、无鉴权 → **P5**
 - 重复代码：`parse.js` 两份、Worker 内联单文件 → **P4**（`shared/` 合并）
-- 静态资源仍用手工 `?v=` 版本号（`_headers` 对 `/css/*`、`/core/*`、`/plugins/*`、`/script.js*`、`/yychat-chat/*`、`/tmjlchat.html*` 设为 immutable）→ **P6-5** 或每次发布递增（P3 起主资源统一为 `?v=20261228p3d`，改动任意资源须同步改 `index.html` 中的版本号）
+- 静态资源仍用手工 `?v=` 版本号（`_headers` 对 `/css/*`、`/core/*`、`/plugins/*`、`/script.js*`、`/yychat-chat/*`、`/tmjlchat.html*` 设为 immutable）→ **P6-5** 或每次发布递增（P3 起主资源统一为 `?v=20261228p4a`，改动任意资源须同步改 `index.html` 中的版本号）
 
 ---
 

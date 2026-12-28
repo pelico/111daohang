@@ -40,11 +40,11 @@
         },
         {
             id: 'chat', title: '聊天室', icon: 'fas fa-comments', group: '消息', order: 40,
-            route: '#/chat', layout: 'frame', entry: 'tab-chat', frame: 'yychat-chat/index.html?v=20261228p3d', nav: true, writesPerDay: 0
+            route: '#/chat', layout: 'frame', entry: 'tab-chat', frame: 'yychat-chat/index.html?v=20261228p4a', nav: true, writesPerDay: 0
         },
         {
             id: 'voice', title: '精灵语音', icon: 'fas fa-microphone', group: '消息', order: 50,
-            route: '#/voice', layout: 'frame', entry: 'tab-voice', frame: 'tmjlchat.html?v=20261228p3d', nav: true, writesPerDay: 0
+            route: '#/voice', layout: 'frame', entry: 'tab-voice', frame: 'tmjlchat.html?v=20261228p4a', nav: true, writesPerDay: 0
         },
         {
             id: 'weather', title: '天气仪表盘', icon: 'fas fa-cloud-sun', group: '工具', order: 60,

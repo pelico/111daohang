@@ -236,12 +236,19 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 **目标**：新功能 = “一个自包含目录 + manifest 一行”，外壳不再随功能增长。
 
 ### 任务
-- [ ] **P4-1 前端拆分**：`script.js` 按现有分段迁移为 `plugins/{links,monitor,notifications,weather,chat,voice}/index.js`；`ctx` 提供 `api / poll / events / ui / charts / settings / badge`；逻辑平移而非重写，`escapeHtml / fetchWithTimeout / fetchWithRetry / registerChart` 收进 `core/`。
+- [x] **P4-1 前端拆分**：`script.js` 按现有分段迁移为 `plugins/{links,monitor,notifications,weather,chat,voice}/index.js`；`ctx` 提供 `api / poll / events / ui / charts / settings / badge`；逻辑平移而非重写，`escapeHtml / fetchWithTimeout / fetchWithRetry / registerChart` 收进 `core/`。
 - [ ] **P4-2 设置中心**：齿轮弹窗升级为设置页；NAS 源、通知、天气、聊天配置按 `settingsSchema` 自动渲染。
 - [ ] **P4-3 后端共享层**：`shared/` 收敛 `parse.js`（`functions/_lib/parse.js` 与 Worker 内联两份合一）、`device-id.js`、`sanitize.js`；`functions/_lib/{http,auth,validate}.js` 统一 `json()/错误/CORS/校验`。
 - [ ] **P4-4 接口语义化**：`GET/POST/DELETE /api/nas/devices` 替代 `index/register/unregister`；旧路径保留薄别名一版并标注废弃；`history/probe/realtime/dingtalk` 路径不变。
 - [ ] **P4-5 cron 注册表**：`worker/ingest/src/schedules.js` `[{ cron, handler }]`，`scheduled` 按 `event.cron` 分发；写预算校验（manifest 的 `writesPerDay` 与任务实际写入比对）。
 - [ ] **P4-6 单测补齐**：`parse`、`device-id`、history 分桶边界、dingtalk 去重（依赖注入 mock）。
+
+### 落地说明（P4-1 实际实现，2026-12-28）
+- 基础层：`core/util.js`（`window.AppCore`：`escapeHtml` / `fetchWithTimeout` / `fetchWithRetry` / `promiseAllLimited` / Chart 注册表 / `getApiToken` / `setApiToken` / `apiFetch` / `isMobile` 实时 getter）；`core/plugins.js`（`window.AppPlugins`：`register / get / ids`，钩子 `init(ctx)`（返回值挂 `ctx.plugins[id]`）、`onActivate(ctx)`、`onMessage(msg, sourceFrame, ctx)`）。
+- 插件目录（每个模块一个自包含文件，逻辑自 `script.js` 平移）：`plugins/links`（站点计数 / 页脚年份 / 工作台快捷链接）、`plugins/notifications`（通知列表 + 工作台摘要）、`plugins/weather`（最新天气 / 趋势图 + 工作台摘要与 10 分钟缓存）、`plugins/monitor`（UptimeRobot + NAS 历史趋势；保留全局 `window.toggleDetailChart` 供内联 onclick）、`plugins/nas`（顶部实时卡片 + 设置弹窗 DOM 与设备登记/注销；轮询随「工作台激活 + 页面可见」启停）、`plugins/chat` / `plugins/voice`（iframe 声明与懒加载，`onMessage` 预留）、`plugins/home`（问候语 + 摘要调度）。
+- 外壳 `script.js` 只保留：hash 路由与导航渲染（侧栏 / 标签栏 / 移动底栏 / 更多）、iframe 懒加载与 `postMessage` 协议（处理内置消息后按 `data-plugin` 分发 `onMessage`）、设置弹层路由、时间显示、手机端音乐播放器自动收起；`ctx` 暴露 `core / api / ui / charts / frame / route / state / plugins`。
+- 行为不变：`tabLastLoaded` 10 分钟过期、各模块 in-flight 去重、`?legacy=1` 回滚布局、工作台与模块共用同一次通知/天气请求；`index.html` 脚本顺序为 route → util → plugins → manifest → 功能插件（home 最后）→ `script.js`，主资源与 `plugins/manifest.js` 两个 iframe 地址统一升为 `?v=20261228p4a`。
+- 验证：`npm test` 31/31、`npm run lint` 35 JS + 1 JSON、`node --check` 全部通过；无头 Edge 实测 `#/home` / `#/links` / `#/monitor`（7 张服务卡 + NAS 历史区块）/ `#/notifications`（50 条）/ `#/weather`（4 卡片 + 4 图）/ `#/chat` / `#/voice`（iframe 懒加载带 `data-plugin`）/ `#/settings`（弹层打开）/ `?legacy=1#/home`（回落 `tab-links` + 旧标签栏）均正常。
 
 ### 验收标准
 - 演示 PR：新增一个示例插件只改动“插件目录 + manifest 一行 + 后端目录”，外壳零改动；移除后无残留。
